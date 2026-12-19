@@ -1,0 +1,303 @@
+// Mari Trend Pilot — original work. One trend, one pullback, one trade at a time.
+// Tells you: BUY / SELL, where to put the stop, three targets, position size,
+// and when to WAIT (no trend, choppy market, or a pullback still forming).
+//
+// How it thinks:
+//   1. TREND   — 50 EMA above 200 EMA, price above the 200 EMA, and the higher timeframe agrees  → uptrend
+//                (mirror for downtrend). ADX below the minimum = choppy = NO TRADE.
+//   2. WAIT    — in an uptrend it never buys a spike. It waits for price to pull back to the 20 EMA.
+//   3. TRIGGER — BUY when a green candle closes back above the 20 EMA and above the previous candle's high.
+//   4. STOP    — just under the lowest point of the pullback (plus a small ATR buffer).
+//   5. TARGETS — TP1 / TP2 / TP3 at 1R / 2R / 3R. After TP1 the stop moves to entry and then trails,
+//                so a strong trend is allowed to keep running instead of closing early.
+//   6. EXIT    — when the trailing stop is hit or the trend flips.
+// All signals print only on CLOSED candles — they never appear and disappear.
+
+//@version=6
+indicator("Mari Trend Pilot", shorttitle = "Mari Pilot", overlay = true, max_labels_count = 300)
+
+GREEN = #089981
+RED   = #F23645
+GRAY  = #787b86
+
+//---------------------------------------------------------------------------------------------------------------------
+// INPUTS (hidden from the status line so the chart header stays clean)
+//---------------------------------------------------------------------------------------------------------------------
+G_T = "1 · Trend"
+fastLen = input.int(20,    "Pullback line (EMA)",       group = G_T, minval = 2,  display = display.none)
+midLen  = input.int(50,    "Trend line (EMA)",          group = G_T, minval = 5,  display = display.none)
+slowLen = input.int(200,   "Big trend line (EMA)",      group = G_T, minval = 20, display = display.none)
+adxMin  = input.float(20,  "Min trend strength (ADX)",  group = G_T, display = display.none, tooltip = "Below this the market is choppy and the pilot says NO TRADE.")
+useHTF  = input.bool(true, "Higher timeframe must agree", group = G_T, display = display.none)
+htfIn   = input.timeframe("", "Higher timeframe (empty = auto)", group = G_T, display = display.none, tooltip = "Auto: up to 15m → 1H, up to 1H → 4H, up to 4H → 1D, 1D → 1W, above → 1M.")
+
+G_R = "2 · Stop & targets"
+atrLen     = input.int(14,     "ATR length",                          group = G_R, display = display.none)
+slPad      = input.float(0.5,  "Stop buffer beyond pullback (x ATR)", group = G_R, step = 0.1, display = display.none)
+maxRisk    = input.float(3.0,  "Skip trade if stop wider than (x ATR)", group = G_R, step = 0.5, display = display.none)
+tp1R       = input.float(1.0,  "TP1 (R = times your risk)",           group = G_R, step = 0.5, display = display.none)
+tp2R       = input.float(2.0,  "TP2 (R)",                             group = G_R, step = 0.5, display = display.none)
+tp3R       = input.float(3.0,  "TP3 (R)",                             group = G_R, step = 0.5, display = display.none)
+beAfterTp1 = input.bool(true,  "Move stop to entry after TP1",        group = G_R, display = display.none)
+trailMult  = input.float(3.0,  "Trail stop after TP1 (x ATR)",        group = G_R, step = 0.5, display = display.none, tooltip = "Lets a winning trend run instead of closing at a fixed target.")
+
+G_S = "3 · Position size"
+acct    = input.float(1000, "Account size",       group = G_S, display = display.none)
+riskPct = input.float(1.0,  "Risk per trade (%)", group = G_S, step = 0.25, display = display.none)
+
+G_D = "4 · Display"
+showLines = input.bool(true, "Show EMAs and trend cloud", group = G_D, display = display.none)
+showPanel = input.bool(true, "Show Pilot panel",          group = G_D, display = display.none)
+panelPos  = input.string("Top Right", "Panel position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left"], group = G_D, display = display.none)
+
+//---------------------------------------------------------------------------------------------------------------------
+// TREND
+//---------------------------------------------------------------------------------------------------------------------
+emaF = ta.ema(close, fastLen)
+emaM = ta.ema(close, midLen)
+emaS = ta.ema(close, slowLen)
+atr  = ta.atr(atrLen)
+[diP, diM, adx] = ta.dmi(14, 14)
+
+autoHTF() =>
+    s = timeframe.in_seconds()
+    s <= 900 ? "60" : s <= 3600 ? "240" : s <= 14400 ? "D" : s <= 86400 ? "W" : "M"
+
+htf = htfIn == "" ? autoHTF() : htfIn
+[hC, hE] = request.security(syminfo.tickerid, htf, [close[1], ta.ema(close, 50)[1]], lookahead = barmerge.lookahead_on)   // completed HTF candle only: no repaint
+htfBull = not na(hE) and hC > hE
+htfBear = not na(hE) and hC < hE
+htfUp   = not useHTF or htfBull
+htfDn   = not useHTF or htfBear
+
+upTrend = emaM > emaS and close > emaS and htfUp
+dnTrend = emaM < emaS and close < emaS and htfDn
+strong  = adx >= adxMin
+done    = barstate.isconfirmed
+
+fmt(float v) => str.tostring(v, format.mintick)
+fmtR(float r) => (r >= 0 ? "+" : "") + str.tostring(r, "0.0") + "R"
+
+//---------------------------------------------------------------------------------------------------------------------
+// PULLBACK TRACKER — remembers the lowest low (uptrend) / highest high (downtrend) of the current pullback
+//---------------------------------------------------------------------------------------------------------------------
+var int   pbDir = 0
+var float pbExt = na
+
+if pbDir == 1 and not upTrend
+    pbDir := 0
+if pbDir == -1 and not dnTrend
+    pbDir := 0
+if pbDir == 0 and upTrend and low <= emaF
+    pbDir := 1
+    pbExt := low
+else if pbDir == 0 and dnTrend and high >= emaF
+    pbDir := -1
+    pbExt := high
+if pbDir == 1
+    pbExt := math.min(pbExt, low)
+if pbDir == -1
+    pbExt := math.max(pbExt, high)
+
+//---------------------------------------------------------------------------------------------------------------------
+// TRADE STATE
+//---------------------------------------------------------------------------------------------------------------------
+var int   side  = 0       // 1 = in a buy, -1 = in a sell, 0 = flat
+var float entry = na
+var float stop  = na
+var float risk  = na
+var float t1    = na
+var float t2    = na
+var float t3    = na
+var float qty   = na
+var bool  hit1  = false
+var bool  hit2  = false
+var bool  hit3  = false
+var int   nTrades = 0
+var int   nWins   = 0
+var float sumR    = 0.0
+
+//---------------------------------------------------------------------------------------------------------------------
+// MANAGE OPEN TRADE (stop is checked first: if stop and target are both touched in one candle, assume the worse)
+//---------------------------------------------------------------------------------------------------------------------
+bool   exitSig = false
+float  exitPx  = na
+string exitWhy = ""
+
+if done and side != 0
+    bool stopHit = side == 1 ? low <= stop : high >= stop
+    if stopHit
+        exitSig := true
+        exitPx  := stop
+        exitWhy := not hit1 ? "Stop loss" : stop == entry ? "Break-even" : "Trailing stop"
+    else
+        if not hit1 and (side == 1 ? high >= t1 : low <= t1)
+            hit1 := true
+            label.new(bar_index, t1, "TP1 ✓", style = label.style_label_left, color = color(na), textcolor = GREEN, size = size.tiny)
+            if beAfterTp1
+                stop := side == 1 ? math.max(stop, entry) : math.min(stop, entry)
+        if not hit2 and (side == 1 ? high >= t2 : low <= t2)
+            hit2 := true
+            label.new(bar_index, t2, "TP2 ✓", style = label.style_label_left, color = color(na), textcolor = GREEN, size = size.tiny)
+        if not hit3 and (side == 1 ? high >= t3 : low <= t3)
+            hit3 := true
+            label.new(bar_index, t3, "TP3 ✓", style = label.style_label_left, color = color(na), textcolor = GREEN, size = size.tiny)
+        if hit1
+            stop := side == 1 ? math.max(stop, close - trailMult * atr) : math.min(stop, close + trailMult * atr)
+        if (side == 1 and dnTrend) or (side == -1 and upTrend)
+            exitSig := true
+            exitPx  := close
+            exitWhy := "Trend flipped"
+
+if exitSig
+    float r = (exitPx - entry) * side / risk
+    nTrades += 1
+    if r > 0
+        nWins += 1
+    sumR += r
+    string mark = r > 0.05 ? "✓ " : r < -0.05 ? "✗ " : "• "
+    label.new(bar_index, side == 1 ? high + 0.3 * atr : low - 0.3 * atr, mark + fmtR(r) + "\n" + exitWhy, style = side == 1 ? label.style_label_down : label.style_label_up, color = color(na), textcolor = r > 0.05 ? GREEN : r < -0.05 ? RED : GRAY, size = size.small)
+    alert('{"bot":"mari","action":"close","symbol":"' + syminfo.ticker + '","price":' + str.tostring(exitPx) + ',"reason":"' + exitWhy + '"}', alert.freq_once_per_bar_close)
+    side := 0
+    hit1 := false
+    hit2 := false
+    hit3 := false
+
+//---------------------------------------------------------------------------------------------------------------------
+// ENTRY
+//---------------------------------------------------------------------------------------------------------------------
+longSetup  = side == 0 and pbDir == 1  and upTrend and strong
+shortSetup = side == 0 and pbDir == -1 and dnTrend and strong
+longTrig   = longSetup  and close > emaF and close > open and close > high[1]
+shortTrig  = shortSetup and close < emaF and close < open and close < low[1]
+
+bool buySig  = false
+bool sellSig = false
+
+if done and not exitSig and (longTrig or shortTrig)
+    int   d   = longTrig ? 1 : -1
+    float sl0 = d == 1 ? pbExt - slPad * atr : pbExt + slPad * atr
+    float r0  = math.abs(close - sl0)
+    if r0 > 0 and r0 <= maxRisk * atr
+        side  := d
+        entry := close
+        stop  := sl0
+        risk  := r0
+        t1    := close + d * tp1R * r0
+        t2    := close + d * tp2R * r0
+        t3    := close + d * tp3R * r0
+        qty   := acct * riskPct / 100 / r0
+        hit1  := false
+        hit2  := false
+        hit3  := false
+        pbDir := 0
+        buySig  := d == 1
+        sellSig := d == -1
+        string txt = (d == 1 ? "▲ BUY  " : "▼ SELL  ") + fmt(entry) + "\nSL  " + fmt(stop) + "\nTP  " + fmt(t1) + " · " + fmt(t2) + " · " + fmt(t3)
+        string tip = "Risk per unit: " + fmt(r0) + "\nSize at " + str.tostring(riskPct) + "% of " + str.tostring(acct) + ": " + str.tostring(qty, "#.####") + " units\n\nPlan: take some profit at TP1 → stop moves to entry → trail the rest with " + str.tostring(trailMult) + " ATR."
+        label.new(bar_index, d == 1 ? low - 0.5 * atr : high + 0.5 * atr, txt, style = d == 1 ? label.style_label_up : label.style_label_down, color = d == 1 ? GREEN : RED, textcolor = color.white, size = size.small, tooltip = tip)
+        alert('{"bot":"mari","action":"' + (d == 1 ? "buy" : "sell") + '","symbol":"' + syminfo.ticker + '","price":' + str.tostring(entry) + ',"sl":' + str.tostring(stop) + ',"tp1":' + str.tostring(t1) + ',"tp2":' + str.tostring(t2) + ',"tp3":' + str.tostring(t3) + ',"risk_pct":' + str.tostring(riskPct) + '}', alert.freq_once_per_bar_close)
+
+alertcondition(buySig,  "Mari BUY",  "Mari Pilot BUY {{ticker}} at {{close}}")
+alertcondition(sellSig, "Mari SELL", "Mari Pilot SELL {{ticker}} at {{close}}")
+alertcondition(exitSig, "Mari EXIT", "Mari Pilot EXIT {{ticker}} at {{close}}")
+
+//---------------------------------------------------------------------------------------------------------------------
+// DRAWING — trend cloud, and while in a trade: entry, stop (moves as it trails) and targets
+//---------------------------------------------------------------------------------------------------------------------
+trendCol = upTrend ? GREEN : dnTrend ? RED : GRAY
+pF = plot(showLines ? emaF : na, "Pullback EMA",  color = color.new(trendCol, 40))
+pM = plot(showLines ? emaM : na, "Trend EMA",     color = color.new(trendCol, 0), linewidth = 2)
+plot(showLines ? emaS : na,      "Big trend EMA", color = color.new(GRAY, 20),    linewidth = 2)
+fill(pF, pM, color = color.new(trendCol, 85), title = "Trend cloud")
+
+inTrade = side != 0
+pEntry = plot(inTrade ? entry : na, "Entry", color = GRAY,                  style = plot.style_linebr)
+pStop  = plot(inTrade ? stop  : na, "Stop",  color = RED,                   style = plot.style_linebr, linewidth = 2)
+plot(inTrade ? t1 : na,             "TP1",   color = color.new(GREEN, 40), style = plot.style_linebr)
+plot(inTrade ? t2 : na,             "TP2",   color = color.new(GREEN, 20), style = plot.style_linebr)
+pT3    = plot(inTrade ? t3 : na,    "TP3",   color = GREEN,                 style = plot.style_linebr)
+fill(pEntry, pStop, color = color.new(RED, 88),   title = "Risk area")
+fill(pEntry, pT3,   color = color.new(GREEN, 92), title = "Reward area")
+
+//---------------------------------------------------------------------------------------------------------------------
+// PILOT PANEL — plain words: what is happening and what to do
+//---------------------------------------------------------------------------------------------------------------------
+var table pnl = table.new(panelPos == "Top Left" ? position.top_left : panelPos == "Bottom Right" ? position.bottom_right : panelPos == "Bottom Left" ? position.bottom_left : position.top_right, 2, 8, bgcolor = color.new(#131722, 5), border_color = color.new(GRAY, 80), border_width = 1, frame_color = color.new(GRAY, 50), frame_width = 1)
+
+row(int r, string k, string v, color c) =>
+    table.cell(pnl, 0, r, k, text_color = GRAY, text_size = size.small, text_halign = text.align_left)
+    table.cell(pnl, 1, r, v, text_color = c,    text_size = size.small, text_halign = text.align_right)
+
+if showPanel and barstate.islast
+    string trendTxt = upTrend ? "▲ Up" : dnTrend ? "▼ Down" : "— None"
+    color  trendC   = upTrend ? GREEN : dnTrend ? RED : GRAY
+    string htfTxt   = htfBull ? "▲ Up" : htfBear ? "▼ Down" : "—"
+    color  htfC     = htfBull ? GREEN : htfBear ? RED : GRAY
+
+    string status = ""
+    color  sc = GRAY
+    string k2 = "", string v2 = "", color c2 = color.white
+    string k3 = "", string v3 = "", color c3 = color.white
+    string k4 = "", string v4 = "", color c4 = color.white
+    string k5 = "", string v5 = "", color c5 = color.white
+    string k6 = "", string v6 = "", color c6 = color.white
+
+    if side != 0
+        float openR = (close - entry) * side / risk
+        status := side == 1 ? "IN BUY  ▲  HOLD" : "IN SELL  ▼  HOLD"
+        sc     := side == 1 ? GREEN : RED
+        k2 := "Entry", v2 := fmt(entry)
+        k3 := not hit1 ? "Stop loss" : stop == entry ? "Stop (break-even)" : "Stop (trailing)", v3 := fmt(stop), c3 := RED
+        k4 := "Targets", v4 := (hit1 ? "✓" : "") + fmt(t1) + " · " + (hit2 ? "✓" : "") + fmt(t2) + " · " + (hit3 ? "✓" : "") + fmt(t3), c4 := GREEN
+        k5 := "Open profit", v5 := fmtR(openR), c5 := openR >= 0 ? GREEN : RED
+        k6 := "Size (" + str.tostring(riskPct) + "% risk)", v6 := str.tostring(qty, "#.####") + " units"
+    else if longSetup
+        float trig = math.max(high, emaF)
+        float sl1  = pbExt - slPad * atr
+        status := "BUY SETUP · WAIT FOR TRIGGER"
+        sc     := GREEN
+        k2 := "Trend", v2 := "▲ Up, pulling back", c2 := GREEN
+        k3 := "Buy if a candle closes above", v3 := fmt(trig), c3 := GREEN
+        k4 := "Stop would be", v4 := fmt(sl1), c4 := RED
+        k5 := "Higher TF (" + htf + ")", v5 := htfTxt, c5 := htfC
+        k6 := "Size if triggered", v6 := str.tostring(acct * riskPct / 100 / math.max(trig - sl1, syminfo.mintick), "#.####") + " units"
+    else if shortSetup
+        float trig = math.min(low, emaF)
+        float sl1  = pbExt + slPad * atr
+        status := "SELL SETUP · WAIT FOR TRIGGER"
+        sc     := RED
+        k2 := "Trend", v2 := "▼ Down, bouncing", c2 := RED
+        k3 := "Sell if a candle closes below", v3 := fmt(trig), c3 := RED
+        k4 := "Stop would be", v4 := fmt(sl1), c4 := RED
+        k5 := "Higher TF (" + htf + ")", v5 := htfTxt, c5 := htfC
+        k6 := "Size if triggered", v6 := str.tostring(acct * riskPct / 100 / math.max(sl1 - trig, syminfo.mintick), "#.####") + " units"
+    else if (upTrend or dnTrend) and strong
+        status := upTrend ? "UPTREND · WAIT FOR PULLBACK" : "DOWNTREND · WAIT FOR BOUNCE"
+        sc     := color.new(trendC, 30)
+        k2 := "Trend", v2 := trendTxt, c2 := trendC
+        k3 := "Wait for price near", v3 := fmt(emaF)
+        k4 := "Then", v4 := upTrend ? "buy on a green close back up" : "sell on a red close back down"
+        k5 := "Higher TF (" + htf + ")", v5 := htfTxt, c5 := htfC
+        k6 := "Don't chase", v6 := upTrend ? "no buy until the pullback" : "no sell until the bounce", c6 := GRAY
+    else
+        status := "NO TRADE · " + (not strong ? "CHOPPY MARKET" : "NO CLEAR TREND")
+        sc     := GRAY
+        k2 := "Trend", v2 := trendTxt, c2 := trendC
+        k3 := "Strength (ADX)", v3 := str.tostring(adx, "0") + "  (need " + str.tostring(adxMin, "0") + ")", c3 := strong ? GREEN : GRAY
+        k4 := "Higher TF (" + htf + ")", v4 := htfTxt, c4 := htfC
+        k5 := "Wait for", v5 := "trend + pullback"
+        k6 := "", v6 := ""
+
+    string record = nTrades == 0 ? "no trades yet" : str.tostring(nTrades) + " trades · " + str.tostring(100.0 * nWins / nTrades, "0") + "% win · avg " + fmtR(sumR / nTrades)
+
+    table.merge_cells(pnl, 0, 0, 1, 0)
+    table.cell(pnl, 0, 0, "◆ MARI PILOT · " + timeframe.period, text_color = color.white, text_size = size.small, bgcolor = color.new(GRAY, 60))
+    table.merge_cells(pnl, 0, 1, 1, 1)
+    table.cell(pnl, 0, 1, status, text_color = color.white, text_size = size.normal, bgcolor = color.new(sc, 25))
+    row(2, k2, v2, c2)
+    row(3, k3, v3, c3)
+    row(4, k4, v4, c4)
+    row(5, k5, v5, c5)
+    row(6, k6, v6, c6)
+    row(7, "History on this chart", record, color.white)
