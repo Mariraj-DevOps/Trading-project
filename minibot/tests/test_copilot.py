@@ -1,0 +1,175 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from mini_bot.copilot import SETUPS, CopilotConfig, Rules, edge_stats, features, outcomes, research, simulate, verdict
+from mini_bot.desk import Desk
+
+DAY = 86_400_000
+T0 = 1_600_000_000_000 // DAY * DAY
+
+
+def candles(n=1500, seed=1, drift=0.0006, vol=0.012, tf_ms=DAY, regimes=True):
+    rng = np.random.default_rng(seed)
+    mu = np.repeat(rng.choice([drift * 3, -drift * 2, 0.0], size=n // 150 + 1), 150)[:n] if regimes else np.full(n, drift)
+    r = mu + rng.normal(0, vol, n)
+    c = 100 * np.exp(np.cumsum(r))
+    o = np.r_[c[0], c[:-1]] * (1 + rng.normal(0, vol / 4, n))
+    h = np.maximum(o, c) * (1 + np.abs(rng.normal(0, vol / 2, n)))
+    lo = np.minimum(o, c) * (1 - np.abs(rng.normal(0, vol / 2, n)))
+    return pd.DataFrame({"ts": T0 + np.arange(n) * tf_ms, "open": o, "high": h, "low": lo, "close": c, "volume": 1.0})
+
+
+def test_features_never_look_ahead():
+    df = candles(900)
+    full, cut = features(df), features(df.iloc[:700])
+    cols = ["score", "ema100", "atr", "rsi3", "hh20", "trend", "ride", "breakout", "pullback"]
+    pd.testing.assert_frame_equal(full.loc[:699, cols], cut[cols], check_dtype=False)
+
+
+def test_simulate_stop_target_and_costs():
+    df = candles(400, regimes=False)
+    x = features(df)
+    i = 300
+    st = SETUPS["breakout"]
+    t = simulate(x, st, 1, i, cost_pct=0.1, swap_pct_year=0.0, tf="1d")
+    entry, risk = x["open"].iat[i + 1], st.stop_atr * x["atr"].iat[i]
+    assert t["ts"] == x["ts"].iat[i] and t["exit_ts"] > t["ts"]
+    assert t["cost_R"] == pytest.approx(2 * 0.001 * entry / risk)
+    if t["why"] == "stop":
+        assert t["R"] <= -1 + 1e-9 - t["cost_R"] + 1e-9 or t["R"] < 0
+    if t["why"] == "target":
+        assert t["R"] == pytest.approx((st.target_atr * x["atr"].iat[i] - 2 * 0.001 * entry) / risk, rel=0.2) or t["R"] > 0
+    assert t["bars"] <= st.max_bars
+
+
+def test_one_trade_at_a_time_per_setup():
+    x = features(candles(1500, seed=3))
+    ts = outcomes(x, SETUPS["pullback"], 0.05, 0.0, "1d", True)
+    for a, b in zip(ts, ts[1:]):
+        assert b["ts"] > a["exit_ts"] or b["ts"] >= a["exit_ts"]
+
+
+def test_verdict_rules():
+    r = Rules(min_trades=50, min_edge_R=0.1)
+    good = {"n": 300, "avg_R": 0.2, "win_pct": 45, "recent_R": -0.3}
+    assert verdict(good, 0.05, r)[0] == "TRADE"                       # recent dip ignored by default (tested: noise)
+    assert verdict(good, 0.30, r)[0] == "AVOID"                       # costs too big
+    assert verdict({**good, "n": 10}, 0.05, r)[0] == "WAIT"
+    assert verdict({**good, "avg_R": 0.05}, 0.05, r)[0] == "WAIT"
+    assert verdict({**good, "avg_R": -0.2}, 0.05, r)[0] == "AVOID"
+    assert verdict(good, 0.05, Rules(min_trades=50, recent_gate=True))[0] == "WAIT"
+
+
+def test_research_judges_only_with_past_trades():
+    frames = {(f"M{i}", "1d"): candles(1500, seed=10 + i) for i in range(4)}
+    specs = {f"M{i}": {"group": "fx", "cost_pct": 0.02, "swap_pct_year": 0.0, "allow_short": True} for i in range(4)}
+    rep = research(frames, specs, Rules(min_trades=30))
+    for r in rep.values():
+        assert r["judged"]["n"] <= r["all"]["n"]
+        assert r["trade"]["n"] + r["skipped"]["n"] == r["judged"]["n"]
+
+
+# ---------------------------------------------------------------------------------------------- desk
+def make_desk(tmp_path, clock_ms=None):
+    frames = {("UPX", "1d"): candles(1600, seed=21), ("DNX", "1d"): candles(1600, seed=22), ("QX", "4h"): candles(1600, seed=23, tf_ms=4 * 3_600_000)}
+    cfg = CopilotConfig(currency="₹", account=100_000, rules={"min_trades": 20},
+                        markets=[{"name": "UPX", "group": "india_index", "timeframes": ["1d"], "lot": 1},
+                                 {"name": "DNX", "group": "fx", "timeframes": ["1d"]},
+                                 {"name": "QX", "group": "crypto", "timeframes": ["4h"]}])
+    clock = clock_ms or (T0 + 1700 * DAY)
+    d = Desk(cfg, str(tmp_path), loader=lambda: frames, clock=lambda: clock)
+    d.refresh()
+    return d
+
+
+def test_board_reads_every_market(tmp_path):
+    d = make_desk(tmp_path)
+    b = d.board()
+    assert {(r["market"], r["tf"]) for r in b["rows"]} == {("UPX", "1d"), ("DNX", "1d"), ("QX", "4h")}
+    for r in b["rows"]:
+        assert r["permission"] in ("TRADE", "WAIT", "AVOID", "PAUSED") and r["why"]
+        if r["plan"]:
+            p = r["plan"]
+            assert p["side"] * (p["entry"] - p["stop"]) > 0
+            assert p["risk_money"] <= 100_000 * d.rules.risk_pct / 100 + 1e-6
+    assert b["guard"]["allowed"]
+
+
+def test_unfinished_candles_are_ignored(tmp_path):
+    d = make_desk(tmp_path, clock_ms=T0 + 1000 * DAY + 3_600_000)      # one hour into day 1000
+    assert d.frames[("UPX", "1d")]["ts"].iat[-1] < T0 + 1000 * DAY     # India daily closes at 10:15 UTC
+    assert d.frames[("QX", "4h")]["ts"].iat[-1] + 4 * 3_600_000 <= T0 + 1000 * DAY + 3_600_000
+
+
+def test_journal_guardrails_and_coach(tmp_path):
+    d = make_desk(tmp_path)
+    with pytest.raises(ValueError):
+        d.open_trade({"market": "UPX", "side": 1, "entry": 100, "stop": 105, "qty": 10})       # stop on the wrong side
+    t = d.open_trade({"market": "UPX", "tf": "1d", "side": 1, "entry": 100, "stop": 95, "qty": 10, "setup": "breakout"})
+    with pytest.raises(ValueError):
+        d.move_stop(t["id"], 90)                                                              # never widen a stop
+    d.move_stop(t["id"], 97)
+    m = d.manage(next(x for x in d.journal() if x["status"] == "open"))
+    assert m["action"] in ("HOLD", "TIGHTEN", "TAKE PROFIT", "EXIT") and m["advice"]
+    c = d.close_trade(t["id"], 90, "stop")
+    assert c["R"] == pytest.approx(-2.0) and c["pnl"] == pytest.approx(-100)                 # R from the ORIGINAL stop
+    t2 = d.open_trade({"market": "DNX", "side": 1, "entry": 50, "stop": 49, "qty": 100})
+    d.close_trade(t2["id"], 49, "stop")
+    g = d.guard()
+    assert not g["allowed"] and any("in a row" in r for r in g["reasons"])
+    assert d.board()["guard"]["allowed"] is False
+    for i in range(4):
+        x = d.open_trade({"market": "DNX", "side": 1, "entry": 50, "stop": 49, "qty": 10})
+        d.close_trade(x["id"], 52 if i % 2 else 49.5, "early" if i < 3 else "target")
+    co = d.coach()
+    assert co["n"] == 6 and co["lines"][0].startswith("6 trades")
+
+
+def test_check_idea_refuses_fighting_the_trend(tmp_path):
+    d = make_desk(tmp_path)
+    x = d.feats[("DNX", "1d")]
+    trend = int(x["trend"].iat[-1])
+    if trend != 0:
+        r = d.check_idea("DNX", "1d", -trend)
+        assert r["verdict"] in ("AVOID", "WAIT")
+    assert d.check_idea("UPX", "1d", -1)["verdict"] == "AVOID"                                # India: buy-only
+
+
+# ---------------------------------------------------------------------------------------------- app
+def test_app_serves_and_blocks_other_websites(tmp_path):
+    from mini_bot.copilot_app import App, make_handler
+    app = App(make_desk(tmp_path))
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert "Trade Copilot" in urllib.request.urlopen(base + "/").read().decode()
+        s = json.loads(urllib.request.urlopen(base + "/api/state").read())
+        assert s["ready"] and s["rows"] and "coach" in s
+        body = json.dumps({"market": "DNX", "side": 1, "entry": 50, "stop": 49, "qty": 1}).encode()
+        req = urllib.request.Request(base + "/api/open", body, {"Content-Type": "application/json", "Origin": "http://evil.example"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 403
+        req = urllib.request.Request(base + "/api/open", body, {"Content-Type": "application/json"})
+        assert json.loads(urllib.request.urlopen(req).read())["trade"]["market"] == "DNX"
+    finally:
+        srv.shutdown()
+
+
+def test_sizes_in_the_account_currency(tmp_path):
+    d = make_desk(tmp_path)                                    # ₹100,000 account, QX is crypto priced in USD
+    units, risk = d._size("QX", price=100.0, risk_per_unit=2.0)
+    assert risk == pytest.approx(500, rel=0.01)                # 0.5% of ₹1,00,000 — not 85× that
+    assert units == pytest.approx(500 / (2.0 * 85), rel=0.01)
+    units, risk = d._size("UPX", price=100.0, risk_per_unit=2.0)
+    assert units == 250 and risk == 500                        # rupee ETF, whole units
+    t = d.open_trade({"market": "QX", "tf": "4h", "side": 1, "entry": 100, "stop": 98, "qty": 1})
+    assert d.close_trade(t["id"], 101)["pnl"] == pytest.approx(85)

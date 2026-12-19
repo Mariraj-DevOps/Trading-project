@@ -306,3 +306,75 @@ It opens http://localhost:8765 and refreshes every minute. It only reads the bot
 the bot writes after each check, `trend_orders.txt`, `trend_trades.csv`); it can't place or change orders, and only
 this computer can open it. The page fills in after the bot has run once. Works for every mode: alerts, paper, MT5
 demo and live.
+
+# Trade Copilot — your assistant that grants or refuses permission
+
+Not a bot and not just an indicator. Before every trade it answers like a careful senior trader would, but with
+numbers behind every word:
+
+- **The board.** Every market and timeframe gets a stamp: **Trade**, **Wait** or **Avoid**, with the reason in
+  plain words ("Uptrend, but no entry point. Wait for a dip…", "Every setup on the 15-minute chart lost money here
+  after costs…").
+- **Permission slips.** When a tested setup is active, you get the full plan: how many units, entry, stop-loss,
+  target (or trailing stop), the money at risk in ₹, and how that setup did on years of past data after costs.
+  The best picks come first, one per market family, no more than your trades left for the day.
+- **Your open trades.** After you press "I placed this trade", every new candle gets a verdict: **Hold** (and
+  why closing early would hurt), **Tighten** (the new stop), **Take profit** or **Exit**.
+- **Guardrails.** A daily loss limit, a cap on trades per day, a pause after 2 losses in a row, and a cap on the
+  total risk you hold. When one trips, every permission turns to **Paused** until tomorrow.
+- **Check my idea.** Pick a market, timeframe and direction; it tells you whether it's a real setup, or a fight
+  with the trend.
+- **Coach.** After 5+ closed trades it reads your journal: which timeframes, setups, hours and habits make or lose
+  you money, and whether trades taken against the Copilot cost you.
+- **Simple / Expert.** Simple shows the instruction. Expert adds every statistic.
+
+It never places orders. Markets: the 15 Indian ETFs, gold, silver, forex, indices and oil (daily, Yahoo), and 10
+cryptocurrencies on 15m, 1h, 4h and daily (Binance). Prices in USD are converted with the `fx` rates in the config.
+
+### Honest test results (walk-forward, costs included)
+
+Each setup's past signals were traded on paper: next candle's open, stop, target or trailing stop, real costs
+(India ETFs 0.10–0.15% a side, crypto 0.10% a side). Permission at each moment used only trades that had already
+finished.
+
+| Market family | Chart | Setup | Every signal | Trades |
+|---|---|---|---|---|
+| India ETFs | daily | Breakout | **+0.23R** | 750 |
+| India ETFs | daily | Trend ride | +0.10R | 480 |
+| Crypto | daily | Breakout / Trend ride | **+0.19R** / **+0.20R** | 642 / 530 |
+| Crypto | 4 hours | Trend ride | +0.14R | 3,146 |
+| Crypto | 1 hour | all setups | −0.07 to −0.01R | 27,000 |
+| Crypto | 15 minutes | all setups | **−0.14 to −0.23R** | 53,000 |
+| Gold, forex, indices | daily | all setups | about 0 | 2,900 |
+| Pullbacks | most | | about 0 or negative | |
+
+- **Taking every signal averaged −0.12R a trade. The trades the Copilot permitted averaged +0.105R**, over about
+  7,000 trades. Refusing is where most of its value comes from.
+- **Short-term trading loses after costs.** On 15-minute and 1-hour crypto charts every setup lost money, so those
+  charts are stamped **Avoid**. Daily and 4-hour charts are where the edge is.
+- A rule "refuse when the last 40 trades lost" was tested and made results worse (it reacts to noise), so it is
+  off. Gold/forex/indices are better traded with the Trend Portfolio than with single setups.
+- +0.2R a trade with 0.5% risk is about +0.1% of the account per trade. Expect many small losses (about half of
+  trades), a few bigger wins, and quiet weeks with no permission at all. That's the honest shape of an edge.
+
+### Run it
+
+```bash
+copy copilot.example.json copilot.json
+```
+```bash
+python -m mini_bot.copilot_app --config copilot.json --open
+```
+The first start downloads history (a few minutes for the crypto minute data); after that it updates every 5
+minutes. Set `account` to the money you trade with, and keep the `fx` rates roughly current. Your trades are
+kept in `copilot_journal.json`. To see the research table yourself:
+```bash
+python -m mini_bot.copilot research --config copilot.json
+```
+
+### On TradingView
+
+`pine/mari-copilot.pine` is the same Copilot on any chart: it trades every past signal on paper on that chart, keeps
+a scorebook per setup, and only stamps **TRADE** (with stop, target and size) when the setup earned it there.
+The table shows each setup's record and the current verdict; alerts fire on granted trades. Paste it into the Pine
+Editor, add it to a daily or 4-hour chart, and set your account size, risk and costs in its settings.

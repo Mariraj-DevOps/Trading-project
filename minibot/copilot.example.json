@@ -1,0 +1,436 @@
+{
+ "_about": "Trade Copilot settings. account = the money you trade with; rules = your guardrails.",
+ "currency": "₹",
+ "account": 100000,
+ "account_ccy": "INR",
+ "fx": {
+  "USD": 85.0,
+  "EUR": 92.0,
+  "JPY": 0.56,
+  "CAD": 61.0
+ },
+ "_fx": "Markets priced in other currencies are converted with these rates (1 USD = 85 INR). Update them now and then. If your account is in USD: account_ccy \"USD\", currency \"$\", fx {\"INR\": 0.0118, \"EUR\": 1.08, ...}.",
+ "rules": {
+  "risk_pct": 0.5,
+  "daily_loss_pct": 1.5,
+  "max_trades_day": 3,
+  "cooldown_losses": 2,
+  "max_open_risk_pct": 2.0,
+  "min_trades": 60,
+  "min_edge_R": 0.1,
+  "max_cost_R": 0.25
+ },
+ "_rules": "risk_pct: % of the account lost if a stop is hit. daily_loss_pct / max_trades_day / cooldown_losses: when the Copilot stops you for the day. min_trades / min_edge_R: how much proof a setup needs before permission.",
+ "history_days": {
+  "15m": 1100,
+  "1h": 2200,
+  "4h": 2900,
+  "1d": 7300
+ },
+ "journal": "copilot_journal.json",
+ "_markets": "Each market: name, group, source (yahoo or binance), symbol, timeframes. Crypto short ideas need a futures account; on spot set \"allow_short\": false. India ETFs are buy-only. cost_pct = your cost per side in %.",
+ "markets": [
+  {
+   "name": "NIFTYBEES",
+   "group": "india_index",
+   "source": "yahoo",
+   "symbol": "NIFTYBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "JUNIORBEES",
+   "group": "india_index",
+   "source": "yahoo",
+   "symbol": "JUNIORBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "BANKBEES",
+   "group": "india_index",
+   "source": "yahoo",
+   "symbol": "BANKBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "PSUBNKBEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "PSUBNKBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "CPSEETF",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "CPSEETF.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "INFRABEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "INFRABEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "CONSUMBEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "CONSUMBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "ITBEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "ITBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "PHARMABEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "PHARMABEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "AUTOBEES",
+   "group": "india_sector",
+   "source": "yahoo",
+   "symbol": "AUTOBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "GOLDBEES",
+   "group": "india_metals",
+   "source": "yahoo",
+   "symbol": "GOLDBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "SILVERBEES",
+   "group": "india_metals",
+   "source": "yahoo",
+   "symbol": "SILVERBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "MON100",
+   "group": "india_global",
+   "source": "yahoo",
+   "symbol": "MON100.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "HNGSNGBEES",
+   "group": "india_global",
+   "source": "yahoo",
+   "symbol": "HNGSNGBEES.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "MAFANG",
+   "group": "india_global",
+   "source": "yahoo",
+   "symbol": "MAFANG.NS",
+   "timeframes": [
+    "1d"
+   ],
+   "lot": 1
+  },
+  {
+   "name": "XAUUSD",
+   "group": "metals",
+   "source": "yahoo",
+   "symbol": "GC=F",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "XAGUSD",
+   "group": "metals",
+   "source": "yahoo",
+   "symbol": "SI=F",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "EURUSD",
+   "group": "fx",
+   "source": "yahoo",
+   "symbol": "EURUSD=X",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "GBPUSD",
+   "group": "fx",
+   "source": "yahoo",
+   "symbol": "GBPUSD=X",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "USDJPY",
+   "group": "fx",
+   "source": "yahoo",
+   "symbol": "JPY=X",
+   "timeframes": [
+    "1d"
+   ],
+   "quote": "JPY"
+  },
+  {
+   "name": "AUDUSD",
+   "group": "fx",
+   "source": "yahoo",
+   "symbol": "AUDUSD=X",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "USDCAD",
+   "group": "fx",
+   "source": "yahoo",
+   "symbol": "CAD=X",
+   "timeframes": [
+    "1d"
+   ],
+   "quote": "CAD"
+  },
+  {
+   "name": "US500",
+   "group": "index",
+   "source": "yahoo",
+   "symbol": "^GSPC",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "NAS100",
+   "group": "index",
+   "source": "yahoo",
+   "symbol": "^NDX",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "GER40",
+   "group": "index",
+   "source": "yahoo",
+   "symbol": "^GDAXI",
+   "timeframes": [
+    "1d"
+   ],
+   "quote": "EUR"
+  },
+  {
+   "name": "USOIL",
+   "group": "energy",
+   "source": "yahoo",
+   "symbol": "CL=F",
+   "timeframes": [
+    "1d"
+   ]
+  },
+  {
+   "name": "BTCUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "BTC/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "ETHUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "ETH/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "SOLUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "SOL/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "BNBUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "BNB/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "XRPUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "XRP/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "ADAUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "ADA/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "DOGEUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "DOGE/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "LINKUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "LINK/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "AVAXUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "AVAX/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  },
+  {
+   "name": "LTCUSDT",
+   "group": "crypto",
+   "source": "binance",
+   "symbol": "LTC/USDT",
+   "timeframes": [
+    "15m",
+    "1h",
+    "4h",
+    "1d"
+   ],
+   "cost_pct": 0.1,
+   "swap_pct_year": 0,
+   "allow_short": true
+  }
+ ]
+}

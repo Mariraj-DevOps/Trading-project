@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade Copilot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cover: #7B1F24; --cover-deep: #5E1519; --thread: #B8912F;
+    --page: #F5F6F3; --sheet: #FFFFFF; --ink: #1E2B3A; --muted: #66707C; --rule: #D9DDE1;
+    --gain: #2F6B3F; --loss: #B3261E; --wait: #8A6C22;
+    --serif: "Spectral", Georgia, "Times New Roman", serif;
+    --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--thread); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  /* cover + today's permission */
+  .cover { background: var(--cover); color: #F6EFE6; border-bottom: 3px solid var(--thread); position: relative; }
+  .cover::after { content: ""; position: absolute; left: 0; right: 0; bottom: -9px; border-bottom: 1px dashed var(--thread); }
+  .cover-in { max-width: 1120px; margin: 0 auto; padding: 24px 24px 22px; display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
+  .cover h1 { margin: 0; font: 600 32px/1.1 var(--serif); }
+  .cover .sub { margin: 4px 0 0; color: #E3CFC4; }
+  .today { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+  .today .facts { color: #E3CFC4; font-size: 14px; text-align: right; }
+  .today .facts b { color: #F6EFE6; font-weight: 600; }
+  .modes { display: inline-flex; border: 1px solid #C79A92; border-radius: 3px; overflow: hidden; }
+  .modes button { background: none; border: 0; color: #F6EFE6; padding: 5px 12px; cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: #F6EFE6; color: var(--cover-deep); font-weight: 600; }
+
+  /* the stamp: the one memorable thing */
+  .stamp { display: inline-grid; place-items: center; min-width: 98px; padding: 6px 10px; border: 2.5px double currentColor;
+           border-radius: 4px; font: 600 15px/1 var(--sans); letter-spacing: .5px; transform: rotate(-4deg); background: var(--sheet); }
+  .stamp.TRADE { color: var(--gain); } .stamp.WAIT { color: var(--wait); } .stamp.AVOID, .stamp.EXIT { color: var(--loss); }
+  .stamp.PAUSED { color: var(--muted); } .stamp.HOLD { color: var(--ink); } .stamp.TIGHTEN { color: var(--wait); }
+  .stamp.TAKE { color: var(--gain); }
+  .stamp.big { min-width: 150px; font-size: 19px; padding: 10px 14px; }
+  .cover .stamp { background: #F6EFE6; }
+
+  main { max-width: 1120px; margin: 0 auto; padding: 30px 24px 60px; }
+  section { margin-top: 42px; } section:first-of-type { margin-top: 6px; }
+  h2 { font: 600 22px/1.25 var(--serif); margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 16px; max-width: 72ch; }
+  .quiet { font: italic 18px/1.45 var(--serif); color: var(--muted); margin: 0; }
+  .banner { background: #FCEDEA; color: var(--loss); border: 1px solid #F0C4BC; padding: 10px 14px; border-radius: 3px; margin-bottom: 18px; }
+  .note { background: #FBF6E8; border: 1px solid #E9DDB8; padding: 10px 14px; border-radius: 3px; margin-bottom: 18px; color: #5B4A17; }
+
+  /* slips */
+  .slips { display: grid; gap: 18px; }
+  .slip { background: var(--sheet); border: 1px solid var(--rule); border-left: 5px solid var(--gain); border-radius: 3px;
+          padding: 18px 20px; display: grid; grid-template-columns: 1fr auto; gap: 6px 24px; }
+  .slip.WAIT { border-left-color: var(--thread); } .slip.AVOID, .slip.EXIT { border-left-color: var(--loss); }
+  .slip.PAUSED { border-left-color: var(--muted); } .slip.HOLD { border-left-color: var(--ink); } .slip.TIGHTEN { border-left-color: var(--thread); }
+  .slip h3 { margin: 0; font: 600 20px/1.2 var(--serif); }
+  .slip .meta { color: var(--muted); margin: 2px 0 8px; font-size: 14px; }
+  .slip .stampcol { grid-row: 1 / span 3; grid-column: 2; align-self: start; }
+  .steps { margin: 6px 0 0; padding-left: 20px; font: 17px/1.5 var(--serif); max-width: 70ch; }
+  .steps li { margin: 3px 0; }
+  .reasons { margin: 8px 0 0; color: var(--ink); max-width: 72ch; }
+  .reasons p { margin: 2px 0; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px 16px; margin-top: 12px; max-width: 720px; }
+  .numbers div { border-top: 1px solid var(--rule); padding-top: 5px; }
+  .numbers dt { color: var(--muted); font-size: 12px; } .numbers dd { margin: 0; font-weight: 600; }
+  .actions { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; align-items: end; margin-top: 12px; }
+  .btn { border: 1px solid var(--ink); background: var(--ink); color: #fff; border-radius: 3px; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+  .btn.light { background: var(--sheet); color: var(--ink); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  label.f { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+  label.f input, label.f select { width: 120px; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 3px; background: #fff; color: var(--ink); font-size: 15px; }
+  .pos { color: var(--gain); } .neg { color: var(--loss); }
+  .spark svg { display: block; width: 100%; max-width: 720px; height: auto; margin-top: 10px; }
+
+  /* the board */
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+  .chip { border: 1px solid var(--rule); background: var(--sheet); border-radius: 20px; padding: 4px 12px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .board { background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; }
+  .brow { display: grid; grid-template-columns: 112px 150px 110px 1fr; gap: 16px; align-items: center; padding: 12px 18px;
+          border-top: 1px solid var(--rule); width: 100%; background: none; border-left: 0; border-right: 0; border-bottom: 0;
+          text-align: left; cursor: pointer; }
+  .brow:first-child { border-top: 0; }
+  .brow:hover { background: #F7F7F4; }
+  .brow .stamp { min-width: 86px; font-size: 13px; padding: 5px 8px; transform: rotate(-3deg); }
+  .brow .nm { font-weight: 600; } .brow .nm small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
+  .brow .mood { font-size: 14px; } .brow .mood small { display: block; color: var(--muted); font-size: 12px; }
+  .brow .why { color: var(--ink); font-size: 14px; }
+  .bdetail { padding: 4px 18px 18px 146px; border-top: 1px dashed var(--rule); }
+
+  /* check + coach */
+  .check { background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 18px 20px; }
+  .check form { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 3px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 6px 14px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  #checkOut { margin-top: 16px; }
+  .coach p { font: 17px/1.5 var(--serif); margin: 6px 0; max-width: 72ch; }
+  table { border-collapse: collapse; background: var(--sheet); border: 1px solid var(--rule); margin-top: 12px; }
+  th, td { padding: 7px 12px; border-bottom: 1px solid var(--rule); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; background: #FAFAF8; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 54px; max-width: 80ch; }
+  .expert-only { display: none; } body.expert .expert-only { display: revert; }
+  body.expert .numbers.expert-only { display: grid; }
+
+  @media (max-width: 760px) {
+    .today { margin-left: 0; }
+    .slip { grid-template-columns: 1fr; } .slip .stampcol { grid-row: auto; grid-column: 1; }
+    .brow { grid-template-columns: 92px 1fr; } .brow .mood { display: none; } .brow .why { grid-column: 1 / -1; }
+    .bdetail { padding-left: 18px; }
+  }
+</style>
+</head>
+<body>
+<header class="cover">
+  <div class="cover-in">
+    <div>
+      <h1>Trade Copilot</h1>
+      <p class="sub">It grants or refuses permission. You place the orders.</p>
+    </div>
+    <div class="today">
+      <div class="facts" id="todayFacts"></div>
+      <span class="stamp big" id="todayStamp">…</span>
+    </div>
+    <div class="modes" role="group" aria-label="Detail">
+      <button id="mSimple" aria-pressed="true">Simple</button><button id="mExpert" aria-pressed="false">Expert</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div id="banner"></div>
+  <div id="app"><p class="quiet">Loading prices and measuring every setup. The first time takes a few minutes.</p></div>
+  <footer>The Copilot measures each setup on years of past candles, including costs, and only grants permission where
+    it made money. Past results don't promise future ones, and about half of good trades still lose. Keep each risk small.
+    Not financial advice.</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let S = null, tfFilter = "all", openRow = null, checkSide = 1;
+const STAMP = {TRADE: "Trade", WAIT: "Wait", AVOID: "Avoid", PAUSED: "Paused", HOLD: "Hold", TIGHTEN: "Tighten", "TAKE PROFIT": "Take profit", EXIT: "Exit"};
+const stamp = (v, big) => `<span class="stamp ${v.split(" ")[0]}${big ? " big" : ""}">${STAMP[v] || esc(v)}</span>`;
+const money = (v, signed) => {
+  if (v == null || isNaN(v)) return "—";
+  const loc = S && S.currency === "₹" ? "en-IN" : "en-US";
+  return (v < 0 ? "−" : signed ? "+" : "") + (S ? S.currency : "") + Math.abs(v).toLocaleString(loc, {maximumFractionDigits: 0});
+};
+const num = v => v == null ? "—" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: 6});
+const R = v => v == null ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2) + "R";
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const sg = v => (v < 0 ? "−" : "+") + Math.abs(v).toFixed(2);
+const DEAD = /^Every setup on the/;
+const TFW = {"15m": "15 min", "1h": "1 hour", "4h": "4 hours", "1d": "Daily"};
+
+async function post(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+/* ---------------------------------------------------------------- pieces */
+function spark(closes, line, marks = {}) {
+  if (!closes || closes.length < 2) return "";
+  const W = 720, H = 130, P = 6, all = [...closes, ...line.filter(v => v != null), ...Object.values(marks).filter(v => v != null)];
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .06 || hi * .01; lo -= pad; hi += pad;
+  const x = i => P + (W - 2 * P - 60) * i / (closes.length - 1), y = v => P + (H - 2 * P) * (1 - (v - lo) / (hi - lo));
+  const path = a => a.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Recent prices">`;
+  s += `<path d="${path(line)}" fill="none" stroke="#9AA3AD" stroke-dasharray="5 4" stroke-width="1.4"/>`;
+  s += `<path d="${path(closes)}" fill="none" stroke="#1E2B3A" stroke-width="1.7"/>`;
+  const lab = {stop: ["#B3261E", "stop"], target: ["#2F6B3F", "target"], entry: ["#B8912F", "entry"]};
+  for (const [k, v] of Object.entries(marks)) if (v != null) {
+    s += `<line x1="${P}" x2="${W - 60}" y1="${y(v)}" y2="${y(v)}" stroke="${lab[k][0]}" stroke-width="1.4" ${k === "entry" ? 'stroke-dasharray="2 3"' : ""}/>`;
+    s += `<text x="${W - 54}" y="${y(v) + 4}" font-size="12" fill="${lab[k][0]}">${lab[k][1]}</text>`;
+  }
+  return s + "</svg>";
+}
+
+function statsBlock(st) {
+  if (!st) return "";
+  const own = st.own || {};
+  return `<dl class="numbers expert-only">
+    <div><dt>Past trades (similar markets)</dt><dd>${st.n}</dd></div>
+    <div><dt>Average after costs</dt><dd class="${cls(st.avg_R)}">${R(st.avg_R)}</dd></div>
+    <div><dt>Winners</dt><dd>${st.win_pct == null ? "—" : st.win_pct.toFixed(0) + "%"}</dd></div>
+    <div><dt>Last 40 trades</dt><dd class="${cls(st.recent_R)}">${R(st.recent_R)}</dd></div>
+    <div><dt>Profit factor</dt><dd>${st.pf == null ? "—" : st.pf.toFixed(2)}</dd></div>
+    <div><dt>This market alone</dt><dd class="${cls(own.avg_R)}">${own.n ? R(own.avg_R) + " (" + own.n + ")" : "—"}</dd></div>
+  </dl>`;
+}
+
+function planSlip(row, p, verdict, why) {
+  const side = p.side === 1 ? "Buy" : "Sell short";
+  const can = verdict === "TRADE";
+  return `<article class="slip ${verdict}">
+    <div><h3>${side} ${esc(p.market)}</h3>
+      <p class="meta">${esc(p.setup_name)} on the ${esc(TFW[p.tf] || p.tf).toLowerCase()} chart. ${esc(p.idea)}</p></div>
+    <div class="stampcol">${stamp(verdict, true)}</div>
+    <div>
+      ${can ? `<ol class="steps">${p.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+      <div class="reasons">${why.map(w => `<p>${esc(w)}</p>`).join("")}</div>
+      ${statsBlock(p.stats)}
+      <dl class="numbers expert-only">
+        <div><dt>Entry near</dt><dd>${num(p.entry)}</dd></div><div><dt>Stop</dt><dd>${num(p.stop)}</dd></div>
+        <div><dt>Target</dt><dd>${p.target ? num(p.target) : "trails"}</dd></div><div><dt>Units</dt><dd>${p.qty}</dd></div>
+        <div><dt>Money at risk</dt><dd>${money(p.risk_money)}</dd></div><div><dt>Costs</dt><dd>${p.cost_R.toFixed(2)}R</dd></div>
+      </dl>
+      ${row ? `<div class="spark">${spark(row.closes, row.ema_line, {stop: p.stop, target: p.target})}</div>` : ""}
+    </div>
+    ${can ? `<form class="actions" data-plan='${esc(JSON.stringify({market: p.market, tf: p.tf, setup: p.setup, side: p.side, target: p.target, permission: verdict}))}'>
+      <label class="f">Units you bought<input name="qty" type="number" step="any" min="0" value="${p.qty}" required></label>
+      <label class="f">Your fill price<input name="entry" type="number" step="any" value="${p.entry}" required></label>
+      <label class="f">Your stop<input name="stop" type="number" step="any" value="${p.stop}" required></label>
+      <button class="btn" type="submit">I placed this trade</button></form>` : ""}
+  </article>`;
+}
+
+function openSlip(t) {
+  const act = t.action;
+  return `<article class="slip ${act.split(" ")[0]}">
+    <div><h3>${t.side === 1 ? "Long" : "Short"} ${esc(t.market)} <span class="${cls(t.pnl)}" style="font-size:17px">${money(t.pnl, true)} (${R(t.R)})</span></h3>
+      <p class="meta">${t.qty} at ${num(t.entry)} since ${esc(new Date(t.opened).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))} · stop ${num(t.stop)}${t.target ? " · target " + num(t.target) : ""} · now ${num(t.price)}</p></div>
+    <div class="stampcol">${stamp(act, true)}</div>
+    <div class="reasons">${(t.advice || []).map(a => `<p>${esc(a)}</p>`).join("")}</div>
+    <form class="actions" data-id="${esc(t.id)}">
+      ${act === "TIGHTEN" ? `<button class="btn" type="button" data-do="stop" data-stop="${t.new_stop}">I moved my stop to ${num(t.new_stop)}</button>` : ""}
+      <label class="f">Closed at<input name="price" type="number" step="any" value="${t.price ?? t.entry}"></label>
+      <label class="f">Why<select name="reason">
+        <option value="${act === "TAKE PROFIT" ? "target" : act === "EXIT" ? (t.advice && /stop/.test(t.advice[0]) ? "stop" : "trend") : "early"}">${act === "TAKE PROFIT" ? "Target hit" : act === "EXIT" ? "The Copilot said exit" : "Closed early"}</option>
+        <option value="stop">Stop hit</option><option value="target">Target hit</option><option value="trend">Trend turned</option>
+        <option value="time">Time ran out</option><option value="early">Closed early by me</option></select></label>
+      <button class="btn ${act === "HOLD" ? "light" : ""}" type="submit">I closed it</button>
+    </form></article>`;
+}
+
+/* ---------------------------------------------------------------- sections */
+function render() {
+  const g = S.guard;
+  $("todayStamp").className = "stamp big " + (g.allowed ? "TRADE" : "PAUSED");
+  $("todayStamp").textContent = g.allowed ? "May trade" : "Stop today";
+  $("todayFacts").innerHTML = `Today <b class="${cls(g.pnl_today)}" style="color:inherit">${money(g.pnl_today, true)}</b> of ${money(-g.daily_limit)} limit<br>
+    ${g.trades_today} of ${S.rules.max_trades_day} trades · ${g.loss_streak} loss${g.loss_streak === 1 ? "" : "es"} in a row`;
+
+  const held = new Set(S.open.map(t => t.market));
+  const fam = gr => gr.startsWith("india") ? "india" : gr === "crypto" ? "crypto" : "global";
+  const granted = S.rows.filter(r => (r.permission === "TRADE" || r.permission === "PAUSED") && !held.has(r.market));
+  // best picks first: strongest edge, one per group, no more than today's remaining trades
+  const left = Math.max(0, S.rules.max_trades_day - g.trades_today), seen = new Set(), top = [], more = [];
+  for (const r of granted) {
+    const k = fam(r.group);
+    if (top.length < Math.max(1, left) && !seen.has(k)) { top.push(r); seen.add(k); } else more.push(r);
+  }
+  let h = "";
+  if (!g.allowed) h += `<div class="note"><b>Your guardrails stopped new trades for today.</b> ${g.reasons.map(esc).join(" ")}</div>`;
+
+  h += `<section><h2>Permission granted now</h2>`;
+  if (granted.length) {
+    h += `<p class="lede">Setups that made money on years of past data, after costs, and are active now. The best ${top.length === 1 ? "one is" : top.length + " are"} first: one per market family, so your trades don't all ride the same move. Place it in your broker, then record it here.</p>`;
+    h += `<div class="slips">${top.map(r => planSlip(r, r.plan, r.permission, r.why)).join("")}</div>`;
+    if (more.length) h += `<details style="margin-top:14px"><summary>${more.length} more granted, in markets that move with the ones above</summary><div class="slips" style="margin-top:12px">${more.map(r => planSlip(r, r.plan, r.permission, r.why)).join("")}</div></details>`;
+  } else {
+    h += `<p class="quiet">No permission right now. Nothing on the board has a tested edge at this moment, so the master move is to wait. Waiting is a position.</p>`;
+  }
+  h += `</section>`;
+
+  h += `<section><h2>Your open trades</h2>`;
+  h += S.open.length ? `<p class="lede">Checked against every new candle. The Copilot tells you when to leave a trade alone, too.</p><div class="slips">${S.open.map(openSlip).join("")}</div>`
+                     : `<p class="quiet">None recorded. After you place a granted trade, press “I placed this trade”.</p>`;
+  h += `</section>`;
+
+  const tfs = [...new Set(S.rows.map(r => r.tf))];
+  const shown = S.rows.filter(r => tfFilter === "all" || r.tf === tfFilter);
+  // a timeframe where every setup loses gets one line, not ten
+  const deadTf = {};
+  for (const r of shown) if (r.permission === "AVOID" && DEAD.test(r.why[0])) (deadTf[r.tf] ||= []).push(r);
+  const rows = shown.filter(r => !(r.permission === "AVOID" && DEAD.test(r.why[0])));
+  h += `<section><h2>The board</h2><p class="lede">Every market and timeframe, with its permission and the reason. Open a row for the chart and numbers.</p>
+    <div class="chips" role="group" aria-label="Timeframe">
+      ${["all", ...tfs].map(t => `<button class="chip" data-tf="${t}" aria-pressed="${tfFilter === t}">${t === "all" ? "All" : TFW[t] || t}</button>`).join("")}</div>
+    <div class="board">${rows.map(r => {
+      const id = r.market + "|" + r.tf, isOpen = openRow === id;
+      return `<button class="brow" data-row="${esc(id)}" aria-expanded="${isOpen}">${stamp(r.permission)}
+        <span class="nm">${esc(r.market)}<small>${esc(TFW[r.tf] || r.tf)} · ${esc(r.group.replace(/_/g, " "))}</small></span>
+        <span class="mood">${esc(r.mood)}<small>${esc(r.volatility)}, score ${sg(r.score)}</small></span>
+        <span class="why">${esc(r.why[0])}</span></button>
+        ${isOpen ? `<div class="bdetail">${r.plan ? planSlip(r, r.plan, r.permission, r.why) :
+          `<div class="spark">${spark(r.closes, r.ema_line)}</div><p class="lede" style="margin-top:8px">Price ${num(r.price)}, 100-bar average ${num(r.ema100)}, 3-bar RSI ${r.rsi3 ?? "—"}</p>`}</div>` : ""}`;
+    }).join("")}${Object.entries(deadTf).map(([tf, rs]) => `<div class="brow" style="cursor:default">${stamp("AVOID")}
+        <span class="nm">${esc(TFW[tf] || tf)} chart<small>${rs.length} markets</small></span>
+        <span class="mood">${esc(rs.map(r => r.market.replace(/USDT$/, "")).join(", "))}</span>
+        <span class="why">${esc(rs[0].why[0])}</span></div>`).join("")}</div></section>`;
+
+  const markets = [...new Set(S.markets.map(m => m[0]))];
+  h += `<section><h2>Check my idea</h2><p class="lede">Thinking of a trade? Ask before you place it.</p><div class="check">
+    <form id="checkForm">
+      <label class="f">Market<select name="market">${markets.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>
+      <label class="f">Timeframe<select name="tf"></select></label>
+      <span class="seg" role="group" aria-label="Direction"><button type="button" data-side="1" aria-pressed="${checkSide === 1}">Buy</button><button type="button" data-side="-1" aria-pressed="${checkSide === -1}">Sell</button></span>
+      <button class="btn" type="submit">Check it</button>
+    </form><div id="checkOut"></div></div></section>`;
+
+  const c = S.coach;
+  h += `<section class="coach"><h2>Coach</h2>${c.lines.map(l => `<p>${esc(l)}</p>`).join("")}
+    ${Object.entries(c.groups || {}).map(([title, grp]) => `<table class="expert-only"><thead><tr><th>${esc(title)}</th><th>Trades</th><th>Avg</th><th>Winners</th><th>Profit</th></tr></thead><tbody>
+      ${Object.entries(grp).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.n}</td><td class="${cls(v.avg_R)}">${R(v.avg_R)}</td><td>${v.win_pct}%</td><td class="${cls(v.pnl)}">${money(v.pnl, true)}</td></tr>`).join("")}
+    </tbody></table>`).join("")}</section>`;
+
+  $("app").innerHTML = h;
+  wire();
+}
+
+function fillTfs() {
+  const f = $("checkForm"); if (!f) return;
+  const m = f.market.value, tfs = S.markets.filter(x => x[0] === m).map(x => x[1]);
+  f.tf.innerHTML = tfs.map(t => `<option value="${t}">${TFW[t] || t}</option>`).join("");
+}
+
+function wire() {
+  document.querySelectorAll(".chip").forEach(b => b.onclick = () => { tfFilter = b.dataset.tf; render(); });
+  document.querySelectorAll(".brow").forEach(b => b.onclick = () => { openRow = openRow === b.dataset.row ? null : b.dataset.row; render(); });
+  document.querySelectorAll("form[data-plan]").forEach(f => f.onsubmit = async e => {
+    e.preventDefault();
+    const p = JSON.parse(f.dataset.plan);
+    try { await post("/api/open", {...p, qty: f.qty.value, entry: f.entry.value, stop: f.stop.value}); await load(); }
+    catch (err) { alert(err.message); }
+  });
+  document.querySelectorAll("form[data-id]").forEach(f => {
+    f.onsubmit = async e => {
+      e.preventDefault();
+      try { await post("/api/close", {id: f.dataset.id, price: f.price.value, reason: f.reason.value}); await load(); }
+      catch (err) { alert(err.message); }
+    };
+    const s = f.querySelector('[data-do="stop"]');
+    if (s) s.onclick = async () => { try { await post("/api/stop", {id: f.dataset.id, stop: s.dataset.stop}); await load(); } catch (err) { alert(err.message); } };
+  });
+  const cf = $("checkForm");
+  if (cf) {
+    fillTfs();
+    cf.market.onchange = fillTfs;
+    cf.querySelectorAll("[data-side]").forEach(b => b.onclick = () => {
+      checkSide = +b.dataset.side; cf.querySelectorAll("[data-side]").forEach(x => x.setAttribute("aria-pressed", +x.dataset.side === checkSide));
+    });
+    cf.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const r = await post("/api/check", {market: cf.market.value, tf: cf.tf.value, side: checkSide});
+        const row = S.rows.find(x => x.market === cf.market.value && x.tf === cf.tf.value);
+        $("checkOut").innerHTML = r.plan ? planSlip(row, r.plan, r.verdict, r.reasons)
+          : `<article class="slip ${r.verdict}"><div><h3>${checkSide === 1 ? "Buy" : "Sell"} ${esc(cf.market.value)}</h3>
+             <div class="reasons">${r.reasons.map(x => `<p>${esc(x)}</p>`).join("")}</div>
+             ${row ? `<div class="spark">${spark(row.closes, row.ema_line)}</div>` : ""}</div><div class="stampcol">${stamp(r.verdict, true)}</div></article>`;
+        wire();
+      } catch (err) { $("checkOut").innerHTML = `<div class="banner">${esc(err.message)}</div>`; }
+    };
+  }
+}
+
+function setMode(expert) {
+  document.body.classList.toggle("expert", expert);
+  $("mSimple").setAttribute("aria-pressed", !expert); $("mExpert").setAttribute("aria-pressed", expert);
+  localStorage.setItem("copilot-expert", expert ? "1" : "");
+}
+$("mSimple").onclick = () => setMode(false);
+$("mExpert").onclick = () => setMode(true);
+setMode(!!localStorage.getItem("copilot-expert"));
+
+async function load() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    const s = await r.json();
+    $("banner").innerHTML = s.error ? `<div class="banner">${esc(s.error)} Showing the last good data.</div>` : "";
+    if (!s.ready) { setTimeout(load, 5000); return; }
+    const typing = document.activeElement && ["INPUT", "SELECT"].includes(document.activeElement.tagName);
+    S = s;
+    if (!typing) render();
+  } catch (e) {
+    $("banner").innerHTML = `<div class="banner">Can't reach the Copilot. Is <b>python -m mini_bot.copilot_app</b> still running?</div>`;
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

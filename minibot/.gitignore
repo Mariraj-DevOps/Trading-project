@@ -17,4 +17,7 @@ trend_view.json.tmp
 trend_orders.txt
 trend_state.json.tmp
 trend_trades.csv
+copilot.json
+copilot_journal.json
+copilot_journal.json.tmp
 trend_bot.log

@@ -1,0 +1,272 @@
+// Mari Copilot — original work. The TradingView side of the Trade Copilot (minibot/mini_bot/copilot.py).
+//
+// It doesn't just draw signals. For every setup it keeps a private scorebook on THIS chart: each past signal is
+// traded on paper (next bar's open, stop, target or trailing stop, your costs), and a new signal only gets
+// PERMISSION if that setup has actually made money here:
+//
+//   TRADE  the setup is active now and it earned at least +0.10R a trade after costs over enough past trades,
+//          and its recent trades are not losing
+//   WAIT   no setup now, too few past examples, a thin edge, or a recent losing streak
+//   AVOID  the setup lost money here, or costs would eat more than a quarter of the risk
+//
+// Setups (same rules as the app): trend score from 1/3/6/12-month-style lookbacks (20/60/120/250 bars), vol-adjusted
+//   Trend ride  a new trend forms (score ≥ 0.30 and above the 100-bar EMA)  → 3 ATR stop that trails, exit if trend turns
+//   Breakout    first close above the 20-bar high inside an uptrend          → 2 ATR stop, 4 ATR target, 40 bars max
+//   Pullback    3-bar RSI under 20 inside an uptrend                          → 2 ATR stop, 2.5 ATR target, 10 bars max
+// (shorts mirror these when you allow them)
+//
+// Use it on the timeframe you trade. The table shows each setup's real record on this chart. Not financial advice.
+
+//@version=6
+indicator("Mari Copilot", shorttitle = "Copilot", overlay = true, max_labels_count = 300, max_lines_count = 20)
+
+// ---------------------------------------------------------------------------------------------- inputs
+gA = "Your account"
+acct      = input.float(100000, "Account size", minval = 1, group = gA)
+riskPct   = input.float(0.5, "Risk per trade (% of account)", minval = 0.05, maxval = 3, step = 0.05, group = gA)
+costPct   = input.float(0.10, "Costs per side (%): brokerage, taxes, spread", minval = 0, step = 0.01, group = gA)
+allowShort = input.bool(false, "Allow short trades", group = gA)
+gP = "Permission rules"
+minTrades = input.int(30, "Past trades needed before a setup is trusted", minval = 5, group = gP)
+minEdge   = input.float(0.10, "Edge needed (average R per trade, after costs)", step = 0.01, group = gP)
+recentN   = input.int(40, "Recent trades that must not be losing", minval = 5, group = gP)
+maxCostR  = input.float(0.25, "Most costs may eat (R)", step = 0.01, group = gP)
+gS = "Show"
+showRefused = input.bool(true, "Show refused signals (small grey marks)", group = gS)
+showTable   = input.bool(true, "Show the Copilot table", group = gS)
+tablePos    = input.string("top_right", "Table position", options = ["top_right", "bottom_right", "top_left", "bottom_left"], group = gS)
+
+// ---------------------------------------------------------------------------------------------- features
+c = close
+lr = math.log(c / c[1])
+sd = ta.stdev(lr, 60)
+part(int L) => math.max(-2.0, math.min(2.0, math.log(c / c[L]) / (sd * math.sqrt(L)))) / 2
+score = (part(20) + part(60) + part(120) + part(250)) / 4
+ema100 = ta.ema(c, 100)
+atr = ta.rma(ta.tr(true), 20)
+rsi3 = ta.rsi(c, 3)
+hh20 = ta.highest(c, 20)[1]
+ll20 = ta.lowest(c, 20)[1]
+
+up = not na(score) and score >= 0.3 and c > ema100
+dn = not na(score) and score <= -0.3 and c < ema100
+trend = up ? 1 : dn ? -1 : 0
+sigRide = up and nz(trend[1]) != 1 ? 1 : dn and nz(trend[1]) != -1 ? -1 : 0
+sigBreak = up and c > hh20 and c[1] <= hh20[1] ? 1 : dn and c < ll20 and c[1] >= ll20[1] ? -1 : 0
+sigPull = up and rsi3 < 20 ? 1 : dn and rsi3 > 80 ? -1 : 0
+
+// ---------------------------------------------------------------------------------------------- scorebook
+type Book
+    string name
+    float stopA
+    float tgtA
+    int maxB
+    float trailA
+    int side = 0
+    bool pending = false
+    int pside = 0
+    float patr = na
+    bool pperm = false
+    bool permitted = false
+    float entry = na
+    float stop = na
+    float target = na
+    float risk = na
+    float best = na
+    int bars = 0
+    int n = 0
+    float sumR = 0.0
+    int wins = 0
+    array<float> rec
+
+avgR(Book b) => b.n > 0 ? b.sumR / b.n : na
+recentR(Book b) => b.rec.size() > 0 ? b.rec.avg() : na
+
+permission(Book b, float costR) =>
+    a = avgR(b)
+    costR > maxCostR ? "AVOID" : b.n < minTrades ? "WAIT" : a < 0 ? "AVOID" : a < minEdge ? "WAIT" : recentR(b) < 0 ? "WAIT" : "TRADE"
+
+costROf(Book b) => 2 * costPct / 100 * c / (b.stopA * atr)
+
+// One bar of paper trading for a setup. Returns true when a trade closed on this bar.
+step(Book b, int sigNow) =>
+    bool closedNow = false
+    if b.pending
+        b.entry := open
+        b.side := b.pside
+        b.risk := b.stopA * b.patr
+        b.stop := b.entry - b.side * b.risk
+        b.target := b.tgtA > 0 ? b.entry + b.side * b.tgtA * b.patr : na
+        b.best := b.entry
+        b.bars := 0
+        b.permitted := b.pperm
+        b.pending := false
+    if b.side != 0
+        b.bars += 1
+        float ex = na
+        if (b.side == 1 and low <= b.stop) or (b.side == -1 and high >= b.stop)
+            ex := b.side == 1 ? math.min(open, b.stop) : math.max(open, b.stop)
+        else if not na(b.target) and ((b.side == 1 and high >= b.target) or (b.side == -1 and low <= b.target))
+            ex := b.side == 1 ? math.max(open, b.target) : math.min(open, b.target)
+        else
+            if b.trailA > 0
+                b.best := b.side == 1 ? math.max(b.best, c) : math.min(b.best, c)
+                b.stop := b.side == 1 ? math.max(b.stop, b.best - b.trailA * atr) : math.min(b.stop, b.best + b.trailA * atr)
+                if b.side * score < 0
+                    ex := c
+            if na(ex) and b.bars >= b.maxB
+                ex := c
+        if not na(ex)
+            R = (b.side * (ex - b.entry) - 2 * costPct / 100 * b.entry) / b.risk
+            b.n += 1
+            b.sumR += R
+            b.wins += R > 0 ? 1 : 0
+            b.rec.push(R)
+            if b.rec.size() > recentN
+                b.rec.shift()
+            b.side := 0
+            closedNow := true
+    if b.side == 0 and not b.pending and not closedNow and sigNow != 0 and (sigNow == 1 or allowShort) and not na(atr) and not na(score)
+        b.pending := true
+        b.pside := sigNow
+        b.patr := atr
+        b.pperm := permission(b, costROf(b)) == "TRADE"
+    closedNow
+
+var Book ride = Book.new("Trend ride", 3.0, 0.0, 300, 3.0, rec = array.new<float>())
+var Book brk  = Book.new("Breakout",   2.0, 4.0, 40,  0.0, rec = array.new<float>())
+var Book pull = Book.new("Pullback",   2.0, 2.5, 10,  0.0, rec = array.new<float>())
+
+// permission BEFORE this bar's signal is booked (the scorebook only knows finished trades)
+permRide = sigRide != 0 ? permission(ride, costROf(ride)) : ""
+permBrk  = sigBreak != 0 ? permission(brk, costROf(brk)) : ""
+permPull = sigPull != 0 ? permission(pull, costROf(pull)) : ""
+
+step(ride, sigRide)
+step(brk, sigBreak)
+step(pull, sigPull)
+
+// ---------------------------------------------------------------------------------------------- the best signal now
+string nowPerm = "WAIT"
+string nowSetup = ""
+int nowSide = 0
+float nowStopA = na
+float nowTgtA = na
+rank(string p) => p == "TRADE" ? 3 : p == "WAIT" ? 2 : p == "AVOID" ? 1 : 0
+if sigRide != 0 and (sigRide == 1 or allowShort)
+    nowPerm := permRide
+    nowSetup := ride.name
+    nowSide := sigRide
+    nowStopA := ride.stopA
+    nowTgtA := ride.tgtA
+if sigBreak != 0 and (sigBreak == 1 or allowShort) and (nowSetup == "" or rank(permBrk) > rank(nowPerm))
+    nowPerm := permBrk
+    nowSetup := brk.name
+    nowSide := sigBreak
+    nowStopA := brk.stopA
+    nowTgtA := brk.tgtA
+if sigPull != 0 and (sigPull == 1 or allowShort) and (nowSetup == "" or rank(permPull) > rank(nowPerm))
+    nowPerm := permPull
+    nowSetup := pull.name
+    nowSide := sigPull
+    nowStopA := pull.stopA
+    nowTgtA := pull.tgtA
+
+qtyFor(float stopA) =>
+    rpu = stopA * atr
+    q = math.floor(acct * riskPct / 100 / rpu)
+    math.max(0, math.min(q, math.floor(acct / c)))
+
+isTrade = barstate.isconfirmed and nowPerm == "TRADE"
+if isTrade
+    stopPx = c - nowSide * nowStopA * atr
+    tgtTxt = nowTgtA > 0 ? "\ntarget " + str.tostring(c + nowSide * nowTgtA * atr, format.mintick) : "\nstop trails, no target"
+    label.new(bar_index, nowSide == 1 ? low : high, "TRADE " + (nowSide == 1 ? "BUY" : "SELL") + " · " + nowSetup +
+              "\nstop " + str.tostring(stopPx, format.mintick) + tgtTxt + "\nsize " + str.tostring(qtyFor(nowStopA)),
+              style = nowSide == 1 ? label.style_label_up : label.style_label_down,
+              color = nowSide == 1 ? color.new(#2F6B3F, 0) : color.new(#B3261E, 0), textcolor = color.white, size = size.small)
+else if showRefused and barstate.isconfirmed and nowSetup != ""
+    label.new(bar_index, nowSide == 1 ? low : high, nowPerm == "AVOID" ? "×" : "·",
+              style = label.style_none, textcolor = color.new(color.gray, 20), size = size.small,
+              tooltip = nowSetup + ": " + nowPerm)
+
+plot(ema100, "100-bar average", color = color.new(#66707C, 0), linewidth = 1)
+bgcolor(trend == 1 ? color.new(#2F6B3F, 94) : trend == -1 ? color.new(#B3261E, 94) : na, title = "Trend")
+
+// ---------------------------------------------------------------------------------------------- the open idea
+var line stopLine = na
+var line tgtLine = na
+openBook() =>
+    Book o = na
+    if ride.side != 0 and ride.permitted
+        o := ride
+    else if brk.side != 0 and brk.permitted
+        o := brk
+    else if pull.side != 0 and pull.permitted
+        o := pull
+    o
+if barstate.islast
+    line.delete(stopLine)
+    line.delete(tgtLine)
+    ob = openBook()
+    if not na(ob)
+        stopLine := line.new(bar_index - ob.bars, ob.stop, bar_index + 5, ob.stop, color = #B3261E, width = 2)
+        if not na(ob.target)
+            tgtLine := line.new(bar_index - ob.bars, ob.target, bar_index + 5, ob.target, color = #2F6B3F, width = 2, style = line.style_dashed)
+
+// ---------------------------------------------------------------------------------------------- table
+posOf(string s) => s == "top_right" ? position.top_right : s == "bottom_right" ? position.bottom_right : s == "top_left" ? position.top_left : position.bottom_left
+var table tb = table.new(posOf(tablePos), 5, 9, bgcolor = color.new(#FFFFFF, 0), border_color = #D9DDE1, border_width = 1, frame_color = #7B1F24, frame_width = 2)
+
+fmtR(float v) => na(v) ? "—" : (v >= 0 ? "+" : "") + str.tostring(v, "0.00") + "R"
+statusOf(Book b, int s, string p) => b.side != 0 ? (b.permitted ? "in a trade" : "paper only") : s != 0 ? p : "—"
+
+if showTable and barstate.islast
+    ob = openBook()
+    string headline = nowPerm
+    string why = ""
+    color hc = #66707C
+    if not na(ob)
+        R = ob.side * (c - ob.entry) / ob.risk
+        headline := "HOLD"
+        why := ob.name + " " + (ob.side == 1 ? "long" : "short") + " · " + fmtR(R) + " · stop " + str.tostring(ob.stop, format.mintick)
+        hc := #1E2B3A
+    else if nowPerm == "TRADE"
+        why := nowSetup + " · size " + str.tostring(qtyFor(nowStopA)) + " · stop " + str.tostring(c - nowSide * nowStopA * atr, format.mintick)
+        hc := nowSide == 1 ? #2F6B3F : #B3261E
+    else if nowSetup != ""
+        why := nowSetup + " signal, but its record here doesn't earn permission"
+        hc := nowPerm == "AVOID" ? #B3261E : #66707C
+    else
+        why := trend == 1 ? "Uptrend. Wait for a dip or a breakout" : trend == -1 ? (allowShort ? "Downtrend. Wait for a bounce or a breakdown" : "Downtrend. Stay out (long only)") : "No clear trend. Stay out"
+    table.cell(tb, 0, 0, headline, text_color = color.white, bgcolor = hc, text_size = size.large, text_halign = text.align_center)
+    table.merge_cells(tb, 0, 0, 4, 0)
+    table.cell(tb, 0, 1, why, text_color = #1E2B3A, text_size = size.small, text_halign = text.align_left)
+    table.merge_cells(tb, 0, 1, 4, 1)
+    table.cell(tb, 0, 2, "Trend score " + (na(score) ? "—" : str.tostring(score, "+0.00;-0.00")) + "  ·  RSI(3) " + (na(rsi3) ? "—" : str.tostring(rsi3, "0")),
+               text_color = #66707C, text_size = size.small, text_halign = text.align_left)
+    table.merge_cells(tb, 0, 2, 4, 2)
+    hdr = array.from("Setup", "Trades", "Avg", "Win", "Now")
+    for i = 0 to 4
+        table.cell(tb, i, 3, hdr.get(i), text_color = #66707C, bgcolor = #FAFAF8, text_size = size.small)
+    rows = array.from(ride, brk, pull)
+    sigs = array.from(sigRide, sigBreak, sigPull)
+    perms = array.from(permRide, permBrk, permPull)
+    for i = 0 to 2
+        b = rows.get(i)
+        a = avgR(b)
+        table.cell(tb, 0, 4 + i, b.name, text_color = #1E2B3A, text_size = size.small, text_halign = text.align_left)
+        table.cell(tb, 1, 4 + i, str.tostring(b.n), text_color = #1E2B3A, text_size = size.small)
+        table.cell(tb, 2, 4 + i, fmtR(a), text_color = na(a) ? #66707C : a >= minEdge ? #2F6B3F : a < 0 ? #B3261E : #1E2B3A, text_size = size.small)
+        table.cell(tb, 3, 4 + i, b.n > 0 ? str.tostring(100.0 * b.wins / b.n, "0") + "%" : "—", text_color = #1E2B3A, text_size = size.small)
+        table.cell(tb, 4, 4 + i, statusOf(b, sigs.get(i), perms.get(i)), text_color = #66707C, text_size = size.small)
+    table.cell(tb, 0, 7, "Risk " + str.tostring(riskPct) + "% of " + str.tostring(acct, "#,###") + " · costs " + str.tostring(costPct) + "% a side",
+               text_color = #66707C, text_size = size.tiny, text_halign = text.align_left)
+    table.merge_cells(tb, 0, 7, 4, 7)
+
+// ---------------------------------------------------------------------------------------------- alerts
+alertcondition(isTrade and nowSide == 1, "Copilot: TRADE buy", "Copilot grants a BUY on {{ticker}} {{interval}} at {{close}}")
+alertcondition(isTrade and nowSide == -1, "Copilot: TRADE sell", "Copilot grants a SELL on {{ticker}} {{interval}} at {{close}}")
+if isTrade
+    alert("Copilot TRADE " + (nowSide == 1 ? "BUY " : "SELL ") + syminfo.ticker + " · " + nowSetup + " · stop " +
+          str.tostring(c - nowSide * nowStopA * atr, format.mintick) + " · size " + str.tostring(qtyFor(nowStopA)), alert.freq_once_per_bar_close)
