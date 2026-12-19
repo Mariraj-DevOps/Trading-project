@@ -1,9 +1,9 @@
-"""Order placement. PaperBroker simulates fills on real prices; LiveBroker sends real orders through ccxt."""
+"""Order placement for Mini Bot. PaperBroker simulates fills on real prices; LiveBroker sends real orders through ccxt."""
 from __future__ import annotations
 
 import logging
 
-log = logging.getLogger("mari.broker")
+log = logging.getLogger("mini.broker")
 
 
 class PaperBroker:
@@ -40,19 +40,19 @@ class PaperBroker:
     def min_qty(self, symbol: str) -> float:
         return 0.0
 
-    def open(self, symbol: str, side: int, qty: float, stop: float) -> tuple[float, str | None]:
+    def open(self, symbol: str, side: int, qty: float, stop: float, target: float) -> tuple[float, list]:
         px = self.price(symbol) * (1 + side * self.slip)
         self.balance -= qty * px * self.fee
         self.open_pos[symbol] = {"side": side, "qty": qty, "entry": px}
-        return px, None
-
-    def move_stop(self, symbol: str, side: int, qty: float, stop: float, old_id: str | None) -> str | None:
-        return None
+        return px, []
 
     def is_open(self, symbol: str) -> bool:
         return symbol in self.open_pos
 
-    def close(self, symbol: str, side: int, qty: float, stop_id: str | None) -> float:
+    def cancel(self, symbol: str, order_ids: list | None) -> None:
+        pass
+
+    def close(self, symbol: str, side: int, qty: float, order_ids: list | None = None) -> float:
         p = self.open_pos.pop(symbol, None)
         px = self.price(symbol) * (1 - side * self.slip)
         if p:
@@ -99,24 +99,27 @@ class LiveBroker:
                 log.warning("could not set leverage on %s: %s", symbol, e)
             self._lev_set.add(symbol)
 
-    def _stop_order(self, symbol: str, side: int, qty: float, stop: float) -> str | None:
+    def _protect(self, symbol: str, side: int, qty: float, key: str, price: float) -> str | None:
+        """Reduce-only stop-loss or take-profit order that lives on the exchange (futures only)."""
         if not self.futures:
             return None
         try:
             o = self.ex.create_order(symbol, "market", "sell" if side == 1 else "buy", qty, None,
-                                     {"stopLossPrice": float(self.ex.price_to_precision(symbol, stop)), "reduceOnly": True})
+                                     {key: float(self.ex.price_to_precision(symbol, price)), "reduceOnly": True})
             return o.get("id")
         except Exception as e:
-            log.error("PROTECTIVE STOP NOT PLACED on %s (bot will still watch the stop): %s", symbol, e)
+            log.error("%s NOT PLACED on %s (the bot will still watch it): %s", key, symbol, e)
             return None
 
-    def open(self, symbol: str, side: int, qty: float, stop: float) -> tuple[float, str | None]:
+    def open(self, symbol: str, side: int, qty: float, stop: float, target: float) -> tuple[float, list]:
         if side == -1 and not self.futures:
             raise RuntimeError("short selling needs market_type 'future'")
         self._prepare(symbol)
         o = self.ex.create_order(symbol, "market", "buy" if side == 1 else "sell", qty)
         px = float(o.get("average") or o.get("price") or self.price(symbol))
-        return px, self._stop_order(symbol, side, qty, stop)
+        ids = [self._protect(symbol, side, qty, "stopLossPrice", stop),
+               self._protect(symbol, side, qty, "takeProfitPrice", target)]
+        return px, [i for i in ids if i]
 
     def _cancel(self, symbol: str, order_id: str | None) -> None:
         if order_id:
@@ -125,14 +128,10 @@ class LiveBroker:
             except Exception as e:
                 log.warning("cancel %s on %s failed (may already be gone): %s", order_id, symbol, e)
 
-    def move_stop(self, symbol: str, side: int, qty: float, stop: float, old_id: str | None) -> str | None:
-        if not self.futures:
-            return None
-        new_id = self._stop_order(symbol, side, qty, stop)   # place the new stop first, then remove the old one
-        if new_id:
-            self._cancel(symbol, old_id)
-            return new_id
-        return old_id
+    def cancel(self, symbol: str, order_ids: list | None) -> None:
+        """Remove leftover protective orders (e.g. the take-profit after the stop filled)."""
+        for oid in order_ids or []:
+            self._cancel(symbol, oid)
 
     def is_open(self, symbol: str) -> bool:
         if not self.futures:
@@ -146,8 +145,9 @@ class LiveBroker:
             log.warning("could not read positions for %s: %s", symbol, e)
             return True
 
-    def close(self, symbol: str, side: int, qty: float, stop_id: str | None) -> float:
-        self._cancel(symbol, stop_id)
+    def close(self, symbol: str, side: int, qty: float, order_ids: list | None = None) -> float:
+        for oid in order_ids or []:
+            self._cancel(symbol, oid)
         params = {"reduceOnly": True} if self.futures else {}
         o = self.ex.create_order(symbol, "market", "sell" if side == 1 else "buy", qty, None, params)
         return float(o.get("average") or o.get("price") or self.price(symbol))

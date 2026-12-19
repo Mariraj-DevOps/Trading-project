@@ -5,7 +5,7 @@ import time
 
 import pandas as pd
 
-from .strategy import TF_MS
+from .indicators import TF_MS
 
 COLS = ["ts", "open", "high", "low", "close", "volume"]
 
@@ -59,3 +59,7 @@ def resample(df: pd.DataFrame, tf: str) -> pd.DataFrame:
         "low": g["low"].min().values, "close": g["close"].last().values, "volume": g["volume"].sum().values,
     })
     return out.reset_index(drop=True)
+
+
+def ts_to_date(ms: int):
+    return pd.to_datetime(int(ms), unit="ms", utc=True).date()

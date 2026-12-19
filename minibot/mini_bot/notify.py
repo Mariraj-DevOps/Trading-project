@@ -6,7 +6,7 @@ import logging
 import os
 import urllib.request
 
-log = logging.getLogger("mari.notify")
+log = logging.getLogger("mini.notify")
 
 
 class Notifier:
