@@ -173,3 +173,28 @@ def test_sizes_in_the_account_currency(tmp_path):
     assert units == 250 and risk == 500                        # rupee ETF, whole units
     t = d.open_trade({"market": "QX", "tf": "4h", "side": 1, "entry": 100, "stop": 98, "qty": 1})
     assert d.close_trade(t["id"], 101)["pnl"] == pytest.approx(85)
+
+
+def test_place_flow_practice_and_live(tmp_path):
+    from mini_bot.brokers import AngelOne
+    from mini_bot.copilot_app import App
+    d = make_desk(tmp_path)
+    d.specs["UPX"].update(broker="angel", broker_symbol="UPX-EQ", broker_token="1")
+    app = App(d)
+    plan = {"market": "UPX", "tf": "1d", "setup": "breakout", "side": 1, "qty": 10, "entry": 100, "stop": 95, "target": 110}
+    d.brokers["angel"] = AngelOne({"live": False})
+    pv = app.action("/api/place", plan)                                    # practice: just the orders, nothing recorded
+    assert pv["steps"] and not pv["live"] and not d.journal()
+    c = d.candles("UPX", "1d")
+    assert len(c["candles"]) == 300 and c["ema"] and all(p["time"] >= c["candles"][0]["time"] for p in c["past"])
+    r = app.action("/api/place", {**plan, "record": True})
+    assert r["trade"]["broker"] == "angel" and r["trade"]["broker_ids"] == {}
+
+    class Fake:
+        def placeOrderFullResponse(self, o): return {"status": True, "data": {"orderid": "X"}}
+        def gttCreateRule(self, g): return 5
+    d.brokers["angel"] = AngelOne({"live": True}, client=Fake())
+    with pytest.raises(ValueError):
+        app.action("/api/place", {**plan, "record": True})                  # real orders need on-screen confirmation
+    r = app.action("/api/place", {**plan, "confirm": True, "record": True})
+    assert r["placed"]["ok"] and r["trade"]["broker_ids"]["gtt_id"] == 5

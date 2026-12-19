@@ -256,6 +256,7 @@ class CopilotConfig:
     markets: list = field(default_factory=list)       # {name, group, source, symbol, timeframes, lot, allow_short}
     history_days: dict = field(default_factory=lambda: {"15m": 900, "1h": 1800, "4h": 2600, "1d": 7300})
     journal: str = "copilot_journal.json"
+    brokers: dict = field(default_factory=dict)       # {"angel": {"live": false}, "delta": {...}, "manual": {"name": ...}}
 
     @classmethod
     def load(cls, path: str) -> "CopilotConfig":
@@ -271,7 +272,9 @@ class CopilotConfig:
                               "symbol": m.get("symbol", m["name"]), "timeframes": m.get("timeframes", ["1d"]),
                               "cost_pct": m.get("cost_pct", c), "swap_pct_year": m.get("swap_pct_year", s),
                               "lot": m.get("lot"),
-                              "quote": m.get("quote", "INR" if m.get("group", "").startswith("india") else "USD"), "allow_short": m.get("allow_short", not m.get("group", "").startswith("india"))}
+                              "quote": m.get("quote", "INR" if m.get("group", "").startswith("india") else "USD"),
+                              "broker": m.get("broker", "manual"), "broker_symbol": m.get("broker_symbol"),
+                              "broker_token": m.get("broker_token"), "allow_short": m.get("allow_short", not m.get("group", "").startswith("india"))}
         return out
 
 

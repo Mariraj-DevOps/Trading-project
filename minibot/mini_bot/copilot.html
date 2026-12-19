@@ -115,7 +115,20 @@
     .brow { grid-template-columns: 92px 1fr; } .brow .mood { display: none; } .brow .why { grid-column: 1 / -1; }
     .bdetail { padding-left: 18px; }
   }
+  .lw { width: 100%; max-width: 760px; height: 300px; margin-top: 12px; position: relative; }
+  .lw.small { height: 220px; }
+  .lwnote { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  dialog { border: 1px solid var(--rule); border-top: 5px solid var(--cover); border-radius: 4px; padding: 22px 24px; max-width: 560px; width: calc(100% - 32px); color: var(--ink); }
+  dialog::backdrop { background: rgba(30, 43, 58, .45); }
+  dialog h3 { font: 600 20px/1.2 var(--serif); margin: 0 0 6px; }
+  .mode-badge { display: inline-block; font-weight: 600; font-size: 13px; padding: 3px 10px; border-radius: 2px; margin: 4px 0 12px; }
+  .mode-badge.practice { background: #EEF1F4; color: var(--ink); } .mode-badge.real { background: #FCEDEA; color: var(--loss); }
+  dialog ol { padding-left: 20px; font: 16px/1.5 var(--serif); }
+  dialog .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; margin-top: 16px; }
+  .btn.danger { background: var(--loss); border-color: var(--loss); }
+  .linkbtn { background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 7px 4px; }
 </style>
+<script src="/static/lightweight-charts.js"></script>
 </head>
 <body>
 <header class="cover">
@@ -137,9 +150,10 @@
 <main>
   <div id="banner"></div>
   <div id="app"><p class="quiet">Loading prices and measuring every setup. The first time takes a few minutes.</p></div>
+  <dialog id="orderBox"></dialog>
   <footer>The Copilot measures each setup on years of past candles, including costs, and only grants permission where
     it made money. Past results don't promise future ones, and about half of good trades still lose. Keep each risk small.
-    Not financial advice.</footer>
+    Not financial advice. Charts: TradingView Lightweight Charts.</footer>
 </main>
 
 <script>
@@ -185,6 +199,45 @@ function spark(closes, line, marks = {}) {
   return s + "</svg>";
 }
 
+function lwBox(r, marks = {}, small) {
+  if (!r) return "";
+  return `<div class="lw${small ? " small" : ""}" data-m="${esc(r.market)}" data-tf="${esc(r.tf)}" data-marks='${esc(JSON.stringify(marks))}'>${spark(r.closes, r.ema_line, marks)}</div>
+    <p class="lwnote">Arrows: this setup's past trades here (green made money, red lost). Dashed grey: 100-bar average.</p>`;
+}
+
+const candleCache = {};
+async function drawCharts() {
+  if (!window.LightweightCharts) return;                     // the small line chart stays as a fallback
+  for (const el of document.querySelectorAll(".lw:not([data-drawn])")) {
+    el.dataset.drawn = "1";
+    const key = el.dataset.m + "|" + el.dataset.tf + "|" + S.updated;
+    try {
+      candleCache[key] ||= fetch(`/api/candles?market=${encodeURIComponent(el.dataset.m)}&tf=${el.dataset.tf}`).then(r => r.json());
+      const d = await candleCache[key];
+      if (!d.candles) continue;
+      el.innerHTML = "";
+      const intraday = el.dataset.tf !== "1d";
+      const ch = LightweightCharts.createChart(el, {
+        autoSize: true, layout: {background: {color: "#FFFFFF"}, textColor: "#66707C", fontFamily: "Public Sans, system-ui, sans-serif"},
+        grid: {vertLines: {color: "#F0F1F2"}, horzLines: {color: "#F0F1F2"}},
+        rightPriceScale: {borderColor: "#D9DDE1"}, timeScale: {borderColor: "#D9DDE1", timeVisible: intraday},
+        crosshair: {mode: 0}, handleScroll: true, handleScale: true});
+      const cs = ch.addCandlestickSeries({upColor: "#2F6B3F", downColor: "#B3261E", borderVisible: false,
+        wickUpColor: "#2F6B3F", wickDownColor: "#B3261E"});
+      cs.setData(d.candles);
+      ch.addLineSeries({color: "#9AA3AD", lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false}).setData(d.ema);
+      const marks = JSON.parse(el.dataset.marks || "{}");
+      const lines = {stop: ["#B3261E", "Stop"], target: ["#2F6B3F", "Target"], entry: ["#B8912F", "Entry"]};
+      for (const [k, v] of Object.entries(marks)) if (v != null && lines[k])
+        cs.createPriceLine({price: +v, color: lines[k][0], lineWidth: 2, lineStyle: k === "entry" ? 1 : 0, axisLabelVisible: true, title: lines[k][1]});
+      cs.setMarkers(d.past.map(p => ({time: p.time, position: p.side === 1 ? "belowBar" : "aboveBar",
+        color: p.R > 0 ? "#2F6B3F" : "#B3261E", shape: p.side === 1 ? "arrowUp" : "arrowDown",
+        text: (p.R >= 0 ? "+" : "−") + Math.abs(p.R).toFixed(1) + "R"})));
+      ch.timeScale().fitContent();
+    } catch (e) { /* keep the fallback line chart */ }
+  }
+}
+
 function statsBlock(st) {
   if (!st) return "";
   const own = st.own || {};
@@ -214,14 +267,51 @@ function planSlip(row, p, verdict, why) {
         <div><dt>Target</dt><dd>${p.target ? num(p.target) : "trails"}</dd></div><div><dt>Units</dt><dd>${p.qty}</dd></div>
         <div><dt>Money at risk</dt><dd>${money(p.risk_money)}</dd></div><div><dt>Costs</dt><dd>${p.cost_R.toFixed(2)}R</dd></div>
       </dl>
-      ${row ? `<div class="spark">${spark(row.closes, row.ema_line, {stop: p.stop, target: p.target})}</div>` : ""}
+      ${lwBox(row, {stop: p.stop, target: p.target, entry: p.entry})}
     </div>
     ${can ? `<form class="actions" data-plan='${esc(JSON.stringify({market: p.market, tf: p.tf, setup: p.setup, side: p.side, target: p.target, permission: verdict}))}'>
       <label class="f">Units you bought<input name="qty" type="number" step="any" min="0" value="${p.qty}" required></label>
       <label class="f">Your fill price<input name="entry" type="number" step="any" value="${p.entry}" required></label>
       <label class="f">Your stop<input name="stop" type="number" step="any" value="${p.stop}" required></label>
-      <button class="btn" type="submit">I placed this trade</button></form>` : ""}
+      <button class="btn" type="submit">${brokerVerb(p)}</button>
+      <button class="linkbtn" type="button" data-self="1">I placed it myself</button></form>` : ""}
   </article>`;
+}
+
+function brokerVerb(p) {
+  const b = S.brokers[p.broker] || {};
+  if (!b.sends) return "Show the order";
+  return b.live ? `Place on ${b.title}` : `Preview ${b.title} order`;
+}
+
+async function orderFlow(p, f) {
+  const body = {...p, qty: f.qty.value, entry: f.entry.value, stop: f.stop.value};
+  const box = $("orderBox");
+  let pv;
+  try { pv = await post("/api/preview", body); } catch (e) { alert(e.message); return; }
+  const real = pv.live;
+  box.innerHTML = `<h3>${p.side === 1 ? "Buy" : "Sell short"} ${esc(p.market)} at ${esc(pv.title)}</h3>
+    <span class="mode-badge ${real ? "real" : "practice"}">${real ? "Real money: these orders are sent now" : pv.sends_orders ? "Practice mode: nothing is sent" : "You place these yourself"}</span>
+    ${pv.problem ? `<div class="banner">${esc(pv.problem)}</div>` : `<ol>${pv.steps.map(s => `<li>${esc(s.what)}</li>`).join("")}</ol>`}
+    ${!real && pv.sends_orders && !pv.problem ? `<p class="lede">To let the Copilot send orders for you, set "live": true for ${esc(pv.title)} in copilot.json and add your API keys. Until then, place these in the ${esc(pv.title)} app.</p>` : ""}
+    <div class="row"><button class="btn light" value="cancel" data-act="cancel">Cancel</button>
+    ${pv.problem ? "" : real ? `<button class="btn danger" data-act="send">Send real orders</button>`
+                              : `<button class="btn" data-act="record">I placed these, record it</button>`}</div>`;
+  box.showModal();
+  box.querySelectorAll("[data-act]").forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    if (b.dataset.act === "cancel") return box.close();
+    b.disabled = true;
+    try {
+      const r = await post("/api/place", {...body, confirm: b.dataset.act === "send", record: true});
+      if (r.placed && r.placed.sent && !r.placed.ok) {
+        box.innerHTML = `<h3>Not everything went through</h3><ol>${r.placed.results.map(x => `<li>${esc(x.what)}: ${x.ok ? "done" : "<b>failed</b> " + esc(x.error)}</li>`).join("")}</ol>
+          <p class="lede">Nothing was recorded. Open ${esc(pv.title)} and check the position and its stop-loss now.</p><div class="row"><button class="btn" onclick="this.closest('dialog').close()">OK</button></div>`;
+        return;
+      }
+      box.close(); await load();
+    } catch (e) { b.disabled = false; alert(e.message); }
+  });
 }
 
 function openSlip(t) {
@@ -230,19 +320,22 @@ function openSlip(t) {
     <div><h3>${t.side === 1 ? "Long" : "Short"} ${esc(t.market)} <span class="${cls(t.pnl)}" style="font-size:17px">${money(t.pnl, true)} (${R(t.R)})</span></h3>
       <p class="meta">${t.qty} at ${num(t.entry)} since ${esc(new Date(t.opened).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))} · stop ${num(t.stop)}${t.target ? " · target " + num(t.target) : ""} · now ${num(t.price)}</p></div>
     <div class="stampcol">${stamp(act, true)}</div>
-    <div class="reasons">${(t.advice || []).map(a => `<p>${esc(a)}</p>`).join("")}</div>
+    <div class="reasons">${(t.advice || []).map(a => `<p>${esc(a)}</p>`).join("")}
+      ${lwBox(S.rows.find(r => r.market === t.market && r.tf === t.tf), {stop: t.new_stop ?? t.stop, target: t.target, entry: t.entry}, true)}</div>
     <form class="actions" data-id="${esc(t.id)}">
-      ${act === "TIGHTEN" ? `<button class="btn" type="button" data-do="stop" data-stop="${t.new_stop}">I moved my stop to ${num(t.new_stop)}</button>` : ""}
+      ${act === "TIGHTEN" ? `<button class="btn" type="button" data-do="stop" data-stop="${t.new_stop}">${liveIds(t) ? "Move my stop at " + esc(S.brokers[t.broker].title) + " to " : "I moved my stop to "}${num(t.new_stop)}</button>` : ""}
       <label class="f">Closed at<input name="price" type="number" step="any" value="${t.price ?? t.entry}"></label>
       <label class="f">Why<select name="reason">
         <option value="${act === "TAKE PROFIT" ? "target" : act === "EXIT" ? (t.advice && /stop/.test(t.advice[0]) ? "stop" : "trend") : "early"}">${act === "TAKE PROFIT" ? "Target hit" : act === "EXIT" ? "The Copilot said exit" : "Closed early"}</option>
         <option value="stop">Stop hit</option><option value="target">Target hit</option><option value="trend">Trend turned</option>
         <option value="time">Time ran out</option><option value="early">Closed early by me</option></select></label>
-      <button class="btn ${act === "HOLD" ? "light" : ""}" type="submit">I closed it</button>
+      <button class="btn ${act === "HOLD" ? "light" : ""}" type="submit">${liveIds(t) ? "Close it at " + esc(S.brokers[t.broker].title) : "I closed it"}</button>
     </form></article>`;
 }
 
 /* ---------------------------------------------------------------- sections */
+const liveIds = t => t.broker && S.brokers[t.broker] && S.brokers[t.broker].live && t.broker_ids && Object.keys(t.broker_ids).length;
+
 function render() {
   const g = S.guard;
   $("todayStamp").className = "stamp big " + (g.allowed ? "TRADE" : "PAUSED");
@@ -293,7 +386,7 @@ function render() {
         <span class="mood">${esc(r.mood)}<small>${esc(r.volatility)}, score ${sg(r.score)}</small></span>
         <span class="why">${esc(r.why[0])}</span></button>
         ${isOpen ? `<div class="bdetail">${r.plan ? planSlip(r, r.plan, r.permission, r.why) :
-          `<div class="spark">${spark(r.closes, r.ema_line)}</div><p class="lede" style="margin-top:8px">Price ${num(r.price)}, 100-bar average ${num(r.ema100)}, 3-bar RSI ${r.rsi3 ?? "—"}</p>`}</div>` : ""}`;
+          `${lwBox(r)}<p class="lede" style="margin-top:8px">Price ${num(r.price)}, 100-bar average ${num(r.ema100)}, 3-bar RSI ${r.rsi3 ?? "—"}</p>`}</div>` : ""}`;
     }).join("")}${Object.entries(deadTf).map(([tf, rs]) => `<div class="brow" style="cursor:default">${stamp("AVOID")}
         <span class="nm">${esc(TFW[tf] || tf)} chart<small>${rs.length} markets</small></span>
         <span class="mood">${esc(rs.map(r => r.market.replace(/USDT$/, "")).join(", "))}</span>
@@ -316,6 +409,7 @@ function render() {
 
   $("app").innerHTML = h;
   wire();
+  drawCharts();
 }
 
 function fillTfs() {
@@ -327,11 +421,13 @@ function fillTfs() {
 function wire() {
   document.querySelectorAll(".chip").forEach(b => b.onclick = () => { tfFilter = b.dataset.tf; render(); });
   document.querySelectorAll(".brow").forEach(b => b.onclick = () => { openRow = openRow === b.dataset.row ? null : b.dataset.row; render(); });
-  document.querySelectorAll("form[data-plan]").forEach(f => f.onsubmit = async e => {
-    e.preventDefault();
+  document.querySelectorAll("form[data-plan]").forEach(f => {
     const p = JSON.parse(f.dataset.plan);
-    try { await post("/api/open", {...p, qty: f.qty.value, entry: f.entry.value, stop: f.stop.value}); await load(); }
-    catch (err) { alert(err.message); }
+    f.onsubmit = e => { e.preventDefault(); orderFlow(p, f); };
+    f.querySelector("[data-self]").onclick = async () => {
+      try { await post("/api/open", {...p, qty: f.qty.value, entry: f.entry.value, stop: f.stop.value}); await load(); }
+      catch (err) { alert(err.message); }
+    };
   });
   document.querySelectorAll("form[data-id]").forEach(f => {
     f.onsubmit = async e => {
@@ -357,8 +453,8 @@ function wire() {
         $("checkOut").innerHTML = r.plan ? planSlip(row, r.plan, r.verdict, r.reasons)
           : `<article class="slip ${r.verdict}"><div><h3>${checkSide === 1 ? "Buy" : "Sell"} ${esc(cf.market.value)}</h3>
              <div class="reasons">${r.reasons.map(x => `<p>${esc(x)}</p>`).join("")}</div>
-             ${row ? `<div class="spark">${spark(row.closes, row.ema_line)}</div>` : ""}</div><div class="stampcol">${stamp(r.verdict, true)}</div></article>`;
-        wire();
+             ${lwBox(row)}</div><div class="stampcol">${stamp(r.verdict, true)}</div></article>`;
+        wire(); drawCharts();
       } catch (err) { $("checkOut").innerHTML = `<div class="banner">${esc(err.message)}</div>`; }
     };
   }
@@ -379,7 +475,7 @@ async function load() {
     const s = await r.json();
     $("banner").innerHTML = s.error ? `<div class="banner">${esc(s.error)} Showing the last good data.</div>` : "";
     if (!s.ready) { setTimeout(load, 5000); return; }
-    const typing = document.activeElement && ["INPUT", "SELECT"].includes(document.activeElement.tagName);
+    const typing = (document.activeElement && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) || $("orderBox").open;
     S = s;
     if (!typing) render();
   } catch (e) {

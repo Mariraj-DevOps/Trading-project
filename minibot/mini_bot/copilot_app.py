@@ -13,20 +13,27 @@ import json
 import logging
 import os
 import threading
+import urllib.parse
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .brokers import ids_from
 from .copilot import CopilotConfig
 from .desk import Desk
+from .notify import Notifier
 
 log = logging.getLogger("mini.copilot_app")
 PAGE = os.path.join(os.path.dirname(__file__), "copilot.html")
+STATIC = os.path.join(os.path.dirname(__file__), "static")
 
 
 class App:
-    def __init__(self, desk: Desk, refresh_minutes: float = 5.0):
+    def __init__(self, desk: Desk, refresh_minutes: float = 5.0, notifier: Notifier | None = None):
         self.desk, self.every = desk, refresh_minutes * 60
+        self.notify = notifier or Notifier()
+        self.alerts_path = os.path.join(desk.folder, "copilot_alerts.json")
+        self.alerted = set(json.load(open(self.alerts_path))) if os.path.exists(self.alerts_path) else set()
         self.lock = threading.Lock()
         self.error: str | None = None
         self.loading = False
@@ -36,6 +43,7 @@ class App:
         try:
             self.desk.refresh()
             self.error = None
+            self.send_alerts()
         except Exception as e:                       # keep serving the last good board
             log.exception("refresh failed")
             self.error = f"Couldn't update prices: {e}"
@@ -47,6 +55,29 @@ class App:
             self.refresh()
             time.sleep(self.every)
 
+    def send_alerts(self) -> None:
+        """Phone messages (Telegram) for new permissions and for open trades that need you. Each one once."""
+        with self.lock:
+            b = self.desk.board()
+        new = []
+        for r in b["rows"]:
+            if r["permission"] == "TRADE":
+                k = f"trade|{r['market']}|{r['tf']}|{r['plan']['setup']}|{r['bar_time']}"
+                if k not in self.alerted:
+                    p = r["plan"]
+                    new.append((k, f"TRADE · {r['market']} ({r['tf_words']}) · {p['setup_name']}\n" + "\n".join(p["steps"])))
+        for t in b["open"]:
+            if t.get("action") in ("EXIT", "TIGHTEN", "TAKE PROFIT"):
+                k = f"manage|{t['id']}|{t['action']}|{t.get('new_stop')}|{t.get('price')}"
+                if k not in self.alerted:
+                    new.append((k, f"{t['action']} · {t['market']}\n" + " ".join(t.get("advice", []))))
+        for k, text in new:
+            self.notify.send(text)
+            self.alerted.add(k)
+        if new:
+            with open(self.alerts_path, "w") as fh:
+                json.dump(sorted(self.alerted)[-2000:], fh)
+
     def state(self) -> dict:
         if self.desk.updated is None:
             return {"ready": False, "loading": self.loading, "error": self.error}
@@ -54,20 +85,60 @@ class App:
             b = self.desk.board()
         b.update(ready=True, loading=self.loading, error=self.error, coach=self.desk.coach(),
                  journal=self.desk.journal()[-200:],
-                 markets=sorted({(m, tf) for m, tf in self.desk.feats}))
+                 markets=sorted({(m, tf) for m, tf in self.desk.feats}),
+                 brokers={k: {"title": v.title, "live": v.live, "sends": v.sends_orders} for k, v in self.desk.brokers.items()})
         return b
 
     def action(self, route: str, d: dict) -> dict:
         with self.lock:
             if route == "/api/open":
                 return {"trade": self.desk.open_trade(d)}
+            if route == "/api/preview":
+                t = self.desk.order_ticket(d)
+                return self.desk.broker_for(d["market"]).preview(t)
+            if route == "/api/place":
+                return self.place(d)
             if route == "/api/close":
-                return {"trade": self.desk.close_trade(d["id"], float(d["price"]), d.get("reason", ""))}
+                tr = self.find_open(d["id"])
+                b = self.desk.brokers.get(tr.get("broker") or "manual", self.desk.brokers["manual"])
+                sent = b.close(tr) if tr.get("broker_ids") else {"sent": False}
+                return {"trade": self.desk.close_trade(d["id"], float(d["price"]), d.get("reason", "")), "broker": sent}
             if route == "/api/stop":
-                return {"trade": self.desk.move_stop(d["id"], float(d["stop"]))}
+                tr = self.find_open(d["id"])
+                new = float(d["stop"])
+                self.desk.move_stop(d["id"], new)                   # validates first: stops only tighten
+                b = self.desk.brokers.get(tr.get("broker") or "manual", self.desk.brokers["manual"])
+                sent = b.move_stop(tr, new) if tr.get("broker_ids") else {"sent": False}
+                if sent.get("stop_id"):
+                    self.desk.update_ids(d["id"], {"stop_id": sent["stop_id"]})
+                return {"trade": tr, "broker": sent}
             if route == "/api/check":
                 return self.desk.check_idea(d["market"], d["tf"], int(d["side"]))
         raise KeyError(route)
+
+    def find_open(self, tid: str) -> dict:
+        for t in self.desk.journal():
+            if t["id"] == tid and t["status"] == "open":
+                return t
+        raise ValueError("no such open trade")
+
+    def place(self, d: dict) -> dict:
+        """Send a confirmed trade to its broker (live) or show the practice orders, then record it in the journal."""
+        b = self.desk.broker_for(d["market"])
+        t = self.desk.order_ticket(d)
+        if b.live and d.get("confirm") is not True:
+            raise ValueError("confirmation missing: real orders need your confirmation on screen")
+        if not b.live and not d.get("record"):
+            return b.preview(t)
+        res = b.place(t)
+        if res.get("sent") and not res.get("ok"):
+            return {"placed": res, "trade": None}           # nothing recorded: check the broker and fix by hand
+        ids = ids_from(b, res)
+        entry = ids.pop("fill", None) or t["entry"]
+        rec = {**d, "entry": entry, "broker": b.key, "broker_ids": ids, "broker_symbol": t.get("broker_symbol")}
+        if ids and entry != t["entry"]:                     # keep the planned risk distance from the real fill
+            rec["stop"] = entry - t["side"] * abs(t["entry"] - t["stop"])
+        return {"placed": res, "trade": self.desk.open_trade(rec)}
 
 
 def make_handler(app: App):
@@ -89,6 +160,20 @@ def make_handler(app: App):
                     self._send(200, fh.read(), "text/html; charset=utf-8")
             elif route == "/api/state":
                 self._send(200, app.state())
+            elif route == "/api/candles":
+                q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
+                try:
+                    with app.lock:
+                        self._send(200, app.desk.candles(q.get("market", ""), q.get("tf", "")))
+                except ValueError as e:
+                    self._send(404, {"error": str(e)})
+            elif route.startswith("/static/") and "/.." not in route:
+                path = os.path.join(STATIC, os.path.basename(route))
+                if os.path.isfile(path):
+                    with open(path, "rb") as fh:
+                        self._send(200, fh.read(), "application/javascript" if path.endswith(".js") else "text/plain")
+                else:
+                    self._send(404, {"error": "not found"})
             else:
                 self._send(404, {"error": "not found"})
 
@@ -103,6 +188,8 @@ def make_handler(app: App):
                 self._send(404 if str(e).strip("'").startswith("/") else 400, {"error": f"missing {e}"})
             except (ValueError, StopIteration) as e:
                 self._send(400, {"error": str(e) or "no such open trade"})
+            except RuntimeError as e:                       # broker login/keys/refusal: say exactly what happened
+                self._send(502, {"error": str(e)})
 
         def log_message(self, *args):
             pass

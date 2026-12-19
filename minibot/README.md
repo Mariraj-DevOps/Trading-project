@@ -372,7 +372,43 @@ kept in `copilot_journal.json`. To see the research table yourself:
 python -m mini_bot.copilot research --config copilot.json
 ```
 
-### On TradingView
+### Charts, your broker, phone alerts
+
+**Charts.** Every granted trade and open trade has its own candlestick chart in the app (TradingView's free
+Lightweight Charts library, bundled, so no account is needed): entry, stop and target lines, the 100-bar average,
+and an arrow for each past trade of that setup on that market with its result in R. You don't need TradingView.
+
+**Your broker.** Each market in `copilot.json` names a `broker`. The button on a trade then says what it does:
+
+| Broker | What the Copilot can do | Markets |
+|---|---|---|
+| Angel One (`angel`) | Buy at market (delivery) plus a GTT stop-loss, move the stop, sell to close | NSE ETFs and stocks, buys only |
+| Delta Exchange India (`delta`) | Market order in contracts plus a reduce-only stop (and target if the setup has one); move, close | Crypto futures, long and short |
+| Binance (`binance`) | Spot market buy plus a stop-limit sell; move, close | Crypto spot, buys only |
+| Anything else (`manual`) — INDmoney, Zerodha, MT5… | Shows the exact orders to type in | Any |
+
+It starts in **practice mode**: the button shows the orders and records the trade once you say you placed it,
+and nothing is sent. To let it send real orders, set `"live": true` for that broker in `copilot.json` and put the
+keys in environment variables (never in the file):
+
+- Angel One: `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PIN`, `ANGEL_TOTP_SECRET`, and `pip install smartapi-python`.
+  SEBI rules require API orders to come from a static IP registered with Angel One, so register yours first.
+- Delta Exchange India: `DELTA_API_KEY`, `DELTA_API_SECRET`.
+- Binance: `BINANCE_API_KEY`, `BINANCE_API_SECRET`.
+
+Give the keys trading permission only, with withdrawals off. Even in live mode every order needs you to press
+**Send real orders** in a confirmation window; the page only listens on your own computer and refuses requests
+from other websites. If one part of an order fails (say the stop), the window shows what went through so you can
+fix it in the broker app, and nothing is recorded. These connectors were tested against each broker's documented
+API with fake replies, not against a real account from here: make your first live order the smallest size possible
+and check it in the broker app.
+
+**Phone alerts.** Set `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` and the app messages you once for each new granted
+trade and each "tighten / take profit / exit" on an open trade.
+
+### On TradingView (optional)
+
+You don't need it any more; the app does the same and more. If you like TradingView's charts anyway:
 
 `pine/mari-copilot.pine` is the same Copilot on any chart: it trades every past signal on paper on that chart, keeps
 a scorebook per setup, and only stamps **TRADE** (with stop, target and size) when the setup earned it there.

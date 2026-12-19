@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from .brokers import make_brokers
 from .copilot import (SETUPS, TF_MS, CopilotConfig, Rules, edge_stats, family, features, load_all, outcomes, verdict)
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -33,6 +34,7 @@ class Desk:
         self.specs = cfg.specs()
         self.loader = loader or (lambda: load_all(cfg))
         self.journal_path = os.path.join(folder, cfg.journal)
+        self.brokers = make_brokers(cfg.brokers)
         self.frames: dict = {}
         self.feats: dict = {}
         self.pools: dict = {}
@@ -257,10 +259,25 @@ class Desk:
             steps.append(f"No fixed target. Each candle, move the stop {'up to the best close minus' if side == 1 else 'down to the lowest close plus'} "
                          f"{st.trail_atr:g}× the range, and exit if the trend turns. The Copilot shows you the new level. "
                          "Big wins come from letting this run.")
+        b = self.broker_for(name)
         return {"market": name, "tf": tf, "setup": key, "setup_name": st.name, "idea": st.idea, "side": side,
+                "broker": b.key, "broker_title": b.title, "broker_live": b.live,
                 "entry": self._px(price), "stop": self._px(stop), "target": self._px(target) if target else None,
                 "qty": qty, "risk_money": round(risk_money, 2), "cost_R": round(cost_R, 3), "max_bars": bars,
                 "verdict": v, "reasons": reasons, "stats": stats, "steps": steps}
+
+    def broker_for(self, name: str):
+        return self.brokers.get(self.specs.get(name, {}).get("broker", "manual"), self.brokers["manual"])
+
+    def order_ticket(self, d: dict) -> dict:
+        """What the broker gets for this trade: the plan's numbers, your edits, and the market's broker symbol."""
+        sp = self.specs[d["market"]]
+        t = {"market": d["market"], "side": int(d["side"]), "qty": float(d["qty"]), "entry": float(d["entry"]),
+             "stop": float(d["stop"]), "target": float(d["target"]) if d.get("target") not in (None, "") else None,
+             "broker_symbol": sp.get("broker_symbol"), "broker_token": sp.get("broker_token")}
+        if t["qty"] <= 0 or t["side"] * (t["entry"] - t["stop"]) <= 0:
+            raise ValueError("the stop must be below the entry for a buy and above it for a short, and units above 0")
+        return t
 
     # ------------------------------------------------------------------------------------------ open trades
     def manage(self, t: dict) -> dict:
@@ -337,6 +354,8 @@ class Desk:
              "opened": datetime.fromtimestamp(self.clock() / 1000, IST).isoformat(timespec="minutes"),
              "permission": perm or "OWN IDEA", "guard_ok": g["allowed"], "initial_stop": stop,
              "fx": self.rate(d["market"]) if d["market"] in self.specs else 1.0,
+             "broker": d.get("broker") or (self.broker_for(d["market"]).key if d["market"] in self.specs else "manual"),
+             "broker_ids": d.get("broker_ids") or {}, "broker_symbol": d.get("broker_symbol"),
              "note": d.get("note", ""), "status": "open"}
         j = self.journal()
         j.append(t)
@@ -440,3 +459,31 @@ class Desk:
             why = [f"Right direction, wrong moment. {self._no_setup_reason(x, sp)}"]
             v = "WAIT"
         return {"verdict": v, "reasons": why, "plan": None}
+
+    # ------------------------------------------------------------------------------------------ chart data
+    def candles(self, name: str, tf: str, n: int = 300) -> dict:
+        """Candles, the 100-bar average and this setup family's past trades on this market, for the chart."""
+        if (name, tf) not in self.feats:
+            raise ValueError(f"no {tf} data for {name}")
+        x = self.feats[(name, tf)].tail(n)
+        t0 = int(x["ts"].iat[0])
+        sec = (x["ts"] // 1000).astype(int)
+        bars = [{"time": int(s), "open": self._px(o), "high": self._px(h), "low": self._px(lo), "close": self._px(c)}
+                for s, o, h, lo, c in zip(sec, x["open"], x["high"], x["low"], x["close"])]
+        ema = [{"time": int(s), "value": self._px(v)} for s, v in zip(sec, x["ema100"]) if not np.isnan(v)]
+        fam = family(self.specs[name]["group"])
+        past = []
+        for key, st in SETUPS.items():
+            for t in self.pools.get((fam, tf, key), []):
+                if t["market"] == name and t["ts"] >= t0:
+                    past.append({"time": t["ts"] // 1000, "exit": t["exit_ts"] // 1000, "side": t["side"],
+                                 "R": round(t["R"], 2), "setup": st.name})
+        past.sort(key=lambda p: p["time"])
+        return {"market": name, "tf": tf, "candles": bars, "ema": ema, "past": past}
+
+    def update_ids(self, tid: str, ids: dict) -> None:
+        j = self.journal()
+        for t in j:
+            if t["id"] == tid:
+                t.setdefault("broker_ids", {}).update(ids)
+        self._save_journal(j)

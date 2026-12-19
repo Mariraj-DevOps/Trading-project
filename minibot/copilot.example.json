@@ -21,6 +21,21 @@
   "max_cost_R": 0.25
  },
  "_rules": "risk_pct: % of the account lost if a stop is hit. daily_loss_pct / max_trades_day / cooldown_losses: when the Copilot stops you for the day. min_trades / min_edge_R: how much proof a setup needs before permission.",
+ "brokers": {
+  "angel": {
+   "live": false
+  },
+  "delta": {
+   "live": false
+  },
+  "binance": {
+   "live": false
+  },
+  "manual": {
+   "name": "your broker app"
+  }
+ },
+ "_brokers": "Where each market's orders go: angel (Angel One, NSE), delta (Delta Exchange India, crypto futures, buy and sell), binance (spot, buy only), manual (INDmoney, Groww, MT5 or any app: you place the shown order). All start in practice mode (\"live\": false): the Copilot shows the exact orders and sends nothing. For real orders set \"live\": true and set the API keys as environment variables (see the README). Per market: \"broker\", and optionally \"broker_symbol\" (e.g. NIFTYBEES-EQ, BTCUSD).",
  "history_days": {
   "15m": 1100,
   "1h": 2200,
@@ -38,7 +53,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "NIFTYBEES-EQ"
   },
   {
    "name": "JUNIORBEES",
@@ -48,7 +65,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "JUNIORBEES-EQ"
   },
   {
    "name": "BANKBEES",
@@ -58,7 +77,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "BANKBEES-EQ"
   },
   {
    "name": "PSUBNKBEES",
@@ -68,7 +89,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "PSUBNKBEES-EQ"
   },
   {
    "name": "CPSEETF",
@@ -78,7 +101,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "CPSEETF-EQ"
   },
   {
    "name": "INFRABEES",
@@ -88,7 +113,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "INFRABEES-EQ"
   },
   {
    "name": "CONSUMBEES",
@@ -98,7 +125,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "CONSUMBEES-EQ"
   },
   {
    "name": "ITBEES",
@@ -108,7 +137,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "ITBEES-EQ"
   },
   {
    "name": "PHARMABEES",
@@ -118,7 +149,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "PHARMABEES-EQ"
   },
   {
    "name": "AUTOBEES",
@@ -128,7 +161,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "AUTOBEES-EQ"
   },
   {
    "name": "GOLDBEES",
@@ -138,7 +173,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "GOLDBEES-EQ"
   },
   {
    "name": "SILVERBEES",
@@ -148,7 +185,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "SILVERBEES-EQ"
   },
   {
    "name": "MON100",
@@ -158,7 +197,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "MON100-EQ"
   },
   {
    "name": "HNGSNGBEES",
@@ -168,7 +209,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "HNGSNGBEES-EQ"
   },
   {
    "name": "MAFANG",
@@ -178,7 +221,9 @@
    "timeframes": [
     "1d"
    ],
-   "lot": 1
+   "lot": 1,
+   "broker": "angel",
+   "broker_symbol": "MAFANG-EQ"
   },
   {
    "name": "XAUUSD",
@@ -187,7 +232,8 @@
    "symbol": "GC=F",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "XAGUSD",
@@ -196,7 +242,8 @@
    "symbol": "SI=F",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "EURUSD",
@@ -205,7 +252,8 @@
    "symbol": "EURUSD=X",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "GBPUSD",
@@ -214,7 +262,8 @@
    "symbol": "GBPUSD=X",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "USDJPY",
@@ -224,7 +273,8 @@
    "timeframes": [
     "1d"
    ],
-   "quote": "JPY"
+   "quote": "JPY",
+   "broker": "manual"
   },
   {
    "name": "AUDUSD",
@@ -233,7 +283,8 @@
    "symbol": "AUDUSD=X",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "USDCAD",
@@ -243,7 +294,8 @@
    "timeframes": [
     "1d"
    ],
-   "quote": "CAD"
+   "quote": "CAD",
+   "broker": "manual"
   },
   {
    "name": "US500",
@@ -252,7 +304,8 @@
    "symbol": "^GSPC",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "NAS100",
@@ -261,7 +314,8 @@
    "symbol": "^NDX",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "GER40",
@@ -271,7 +325,8 @@
    "timeframes": [
     "1d"
    ],
-   "quote": "EUR"
+   "quote": "EUR",
+   "broker": "manual"
   },
   {
    "name": "USOIL",
@@ -280,7 +335,8 @@
    "symbol": "CL=F",
    "timeframes": [
     "1d"
-   ]
+   ],
+   "broker": "manual"
   },
   {
    "name": "BTCUSDT",
@@ -295,7 +351,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "BTCUSD"
   },
   {
    "name": "ETHUSDT",
@@ -310,7 +368,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "ETHUSD"
   },
   {
    "name": "SOLUSDT",
@@ -325,7 +385,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "SOLUSD"
   },
   {
    "name": "BNBUSDT",
@@ -340,7 +402,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "BNBUSD"
   },
   {
    "name": "XRPUSDT",
@@ -355,7 +419,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "XRPUSD"
   },
   {
    "name": "ADAUSDT",
@@ -370,7 +436,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "ADAUSD"
   },
   {
    "name": "DOGEUSDT",
@@ -385,7 +453,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "DOGEUSD"
   },
   {
    "name": "LINKUSDT",
@@ -400,7 +470,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "LINKUSD"
   },
   {
    "name": "AVAXUSDT",
@@ -415,7 +487,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "AVAXUSD"
   },
   {
    "name": "LTCUSDT",
@@ -430,7 +504,9 @@
    ],
    "cost_pct": 0.1,
    "swap_pct_year": 0,
-   "allow_short": true
+   "allow_short": true,
+   "broker": "delta",
+   "broker_symbol": "LTCUSD"
   }
  ]
 }
