@@ -18,9 +18,10 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_auc_score
 
 from .experts import EXPERTS, ensemble
-from .indicators import FEATURE_COLUMNS, WARMUP
+from .indicators import ALL_FEATURES, WARMUP
 
-MODEL_COLUMNS = FEATURE_COLUMNS + [f"vote_{e}" for e in EXPERTS] + ["vote", "regime_code"]
+MODEL_COLUMNS = ALL_FEATURES + [f"vote_{e}" for e in EXPERTS] + ["vote", "regime_code"]
+MIN_COVERAGE = 0.6     # a column missing in more than 40% of the training rows is not used at all (train AND live)
 REGIME_CODE = {"ranging": 0, "mixed": 1, "trending": 2, "wild": 3}
 
 
@@ -84,36 +85,75 @@ class Predictor:
     long_model: HistGradientBoostingClassifier | None = None
     short_model: HistGradientBoostingClassifier | None = None
     trained_rows: int = 0
+    columns: list = field(default_factory=list)          # the columns this model actually uses
 
-    def fit(self, f: pd.DataFrame, y: pd.DataFrame) -> "Predictor":
-        ok = y["y_long"].notna() & (f.index >= WARMUP)
+    def fit(self, f: pd.DataFrame, y: pd.DataFrame, rows: np.ndarray | None = None) -> "Predictor":
+        """Train on the rows of `f` (one coin, or several coins stacked) whose outcome is known."""
+        ok = y["y_long"].notna().to_numpy() & (rows if rows is not None else (np.arange(len(f)) >= WARMUP))
         X = f.loc[ok, MODEL_COLUMNS]
+        self.columns = [c for c in MODEL_COLUMNS if X[c].notna().mean() >= MIN_COVERAGE]
+        X = X[self.columns]
         self.long_model = _new_model().fit(X, y.loc[ok, "y_long"].astype(int))
         self.short_model = _new_model().fit(X, y.loc[ok, "y_short"].astype(int))
         self.trained_rows = int(ok.sum())
         return self
 
     def predict(self, f: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-        X = f[MODEL_COLUMNS]
+        X = f[self.columns]
         return self.long_model.predict_proba(X)[:, 1], self.short_model.predict_proba(X)[:, 1]
+
+
+def stack(frames: dict, ys: dict) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+    """Several coins -> one training table (rows after each coin's warm-up only)."""
+    fs, yy, ok = [], [], []
+    for k, f in frames.items():
+        fs.append(f[["ts"] + MODEL_COLUMNS])
+        yy.append(ys[k][["y_long", "y_short"]])
+        ok.append(np.arange(len(f)) >= WARMUP)
+    return pd.concat(fs, ignore_index=True), pd.concat(yy, ignore_index=True), np.concatenate(ok)
+
+
+def candle_ms(f: pd.DataFrame) -> int:
+    return int(np.median(np.diff(f["ts"].to_numpy()[-500:])))
+
+
+def walk_forward_pooled(frames: dict, ys: dict, b: Barrier, targets: list | None = None, train_min: int = 1500,
+                        step: int = 250, max_train: int = 8000, start_ts: int | None = None) -> dict:
+    """Out-of-sample probabilities for the `targets` coins, from a model trained on ALL coins in `frames`.
+
+    Time moves forward in blocks of `step` candles. For each block, the model is trained only on rows (of any
+    coin) whose outcome was already known before the block started, from the last `max_train` candles of time."""
+    targets = targets or list(frames)
+    tf_ms = candle_ms(frames[targets[0]])
+    X, Y, ok = stack(frames, ys)
+    ts = X["ts"].to_numpy()
+    resolved = ts + (b.horizon + 1) * tf_ms               # when each row's outcome became known
+    out = {k: pd.DataFrame({"p_long": np.nan, "p_short": np.nan}, index=frames[k].index) for k in targets}
+    starts = [frames[k]["ts"].iat[WARMUP + train_min] for k in targets if len(frames[k]) > WARMUP + train_min]
+    if not starts:
+        return out
+    t0, t_end = min(starts), max(frames[k]["ts"].iat[-1] for k in targets)
+    if start_ts is not None:
+        t0 = max(t0, int(start_ts))
+    while t0 <= t_end:
+        t1 = t0 + step * tf_ms
+        rows = ok & (resolved <= t0) & (ts >= t0 - max_train * tf_ms)
+        if rows.sum() >= train_min // 2:
+            pred = Predictor(b).fit(X, Y, rows)
+            for k in targets:
+                f = frames[k]
+                sel = ((f["ts"] >= t0) & (f["ts"] < t1)).to_numpy()
+                if sel.any():
+                    pl, ps = pred.predict(f.loc[sel])
+                    out[k].loc[sel, "p_long"], out[k].loc[sel, "p_short"] = pl, ps
+        t0 = t1
+    return out
 
 
 def walk_forward(f: pd.DataFrame, y: pd.DataFrame, b: Barrier, train_min: int = 1500, step: int = 250,
                  max_train: int = 8000) -> pd.DataFrame:
-    """Out-of-sample probabilities for every candle after the first training window.
-    Training data always ends `horizon` candles before the test block (so no label can peek into it)."""
-    n = len(f)
-    p_long, p_short = np.full(n, np.nan), np.full(n, np.nan)
-    start = WARMUP + train_min
-    while start < n:
-        end = min(start + step, n)
-        tr_end = start - b.horizon
-        tr_start = max(WARMUP, tr_end - max_train)
-        pred = Predictor(b).fit(f.iloc[tr_start:tr_end], y.iloc[tr_start:tr_end])
-        pl, ps = pred.predict(f.iloc[start:end])
-        p_long[start:end], p_short[start:end] = pl, ps
-        start = end
-    return pd.DataFrame({"p_long": p_long, "p_short": p_short}, index=f.index)
+    """Single-coin walk-forward: the model is only ever asked about candles it has never seen."""
+    return walk_forward_pooled({"_": f}, {"_": y}, b, None, train_min, step, max_train)["_"]
 
 
 def quality(p: pd.Series, y: pd.Series, threshold: float) -> dict:

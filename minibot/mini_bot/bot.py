@@ -1,5 +1,7 @@
 """Mini Bot — trades on closed 15m / 1h / 4h candles using the full brain:
-indicators + six expert strategies + regime detection + a walk-forward-trained prediction model + daily news mood.
+indicators + futures market intel (funding, open interest, positioning, taker flow) + BTC as market leader
++ six expert strategies + regime detection + one prediction model per timeframe that learns from many coins
++ daily news mood.
 
     python -m mini_bot.bot --config config.json                 # paper or testnet
     python -m mini_bot.bot --config config.json --confirm-live  # real money (mode "live" in config)
@@ -9,7 +11,7 @@ Every trade has a stop, a target and a time limit. Safety rules:
   * daily loss limit -> no new trades until the next UTC day
   * file STOP in the bot folder -> no new trades;  file CLOSEALL -> close everything and exit
   * signals older than a quarter candle are ignored (e.g. after a restart)
-  * the model is retrained every `retrain_hours` on fresh history
+  * the model is retrained every `retrain_hours` on fresh history of your coins + `train_coins`
 """
 from __future__ import annotations
 
@@ -27,8 +29,9 @@ from . import data
 from .backtest import DEFAULT_DAYS
 from .brain import Settings, decide
 from .broker import LiveBroker, PaperBroker
-from .engine import build, train_with_skill
-from .indicators import HTF_FOR, TF_MS, WARMUP
+from .engine import train_pooled
+from .indicators import TF_MS, WARMUP
+from .market import Market, symbol_for
 from .news import Mood, fear_greed_history, fetch_headlines, mood_for
 from .notify import Notifier
 
@@ -56,6 +59,9 @@ class Config:
     retrain_hours: float = 24.0
     use_news: bool = True
     use_fear_greed: bool = True
+    use_futures_intel: bool = False          # funding, open interest, positioning, taker flow + BTC as leader
+    use_archive: bool = True                 # Binance only: years of history from data.binance.vision
+    train_coins: list = field(default_factory=list)    # extra coins the model learns from, e.g. ["SOL", "XRP"]
     history_days: dict = field(default_factory=dict)   # e.g. {"15m": 180}; defaults per timeframe otherwise
     settings: dict = field(default_factory=dict)
 
@@ -82,14 +88,16 @@ class Config:
 
 class Bot:
     def __init__(self, cfg: Config, exchange, broker, folder: str = ".", notifier: Notifier | None = None,
-                 headline_source=fetch_headlines, fng_source=fear_greed_history):
+                 headline_source=fetch_headlines, fng_source=fear_greed_history, market: Market | None = None):
         self.cfg, self.ex, self.broker, self.folder = cfg, exchange, broker, folder
+        self.market = market or Market(exchange, cfg.exchange, cfg.market_type, cfg.quote,
+                                       cfg.use_futures_intel, cfg.use_archive)
         self.notify = notifier or Notifier()
         self.s = Settings.from_dict(cfg.settings)
         if cfg.market_type == "spot" and cfg.mode != "paper":
             self.s.allow_short = False
         self.headline_source, self.fng_source = headline_source, fng_source
-        self.models: dict[str, tuple] = {}            # key -> (predictor, trained_at_ms)
+        self.models: dict[str, tuple] = {}            # timeframe -> (predictor, trained_at_ms, {coin: skill})
         self._news = (0, [])
         self._fng = (0, None)
         self.state_path = os.path.join(folder, "state.json")
@@ -135,23 +143,28 @@ class Bot:
             self._news = (self.now(), self.headline_source())
         return mood_for(sym, self._news[1], now=self.now() / 1000)
 
-    def model(self, sym: str, tf: str):
-        """(predictor, trained_at, buy skill AUC, sell skill AUC) — retrained every retrain_hours."""
-        key = f"{sym}|{tf}"
-        m = self.models.get(key)
+    def training_coins(self) -> list:
+        extra = [symbol_for(c, self.cfg.quote, self.cfg.market_type) for c in self.cfg.train_coins]
+        return list(dict.fromkeys(self.cfg.symbols + extra))
+
+    def model(self, tf: str):
+        """(predictor, trained_at, {coin: (buy AUC, sell AUC)}) for a timeframe — one model learns from every
+        training coin; retrained every retrain_hours."""
+        m = self.models.get(tf)
         if m and self.now() - m[1] < self.cfg.retrain_hours * 3_600_000:
             return m
         days = self.cfg.history_days.get(tf, DEFAULT_DAYS[tf])
-        hist = data.fetch_history(self.ex, sym, tf, days)
-        htf = data.fetch_history(self.ex, sym, HTF_FOR[tf], days + 200)
-        if len(hist) < WARMUP + 500:
-            log.warning("%s: only %d candles of history, not enough to train", key, len(hist))
+        frames = self.market.history_frames(self.training_coins(), tf, days, self.fear_greed())
+        frames = {k: f for k, f in frames.items() if len(f) >= WARMUP + 500}
+        targets = [s for s in self.cfg.symbols if s in frames]
+        if not targets:
+            log.warning("%s: not enough history to train", tf)
             return None
-        pred, sk_l, sk_s = train_with_skill(build(hist, tf, htf, self.fear_greed()), self.s)
-        self.models[key] = (pred, self.now(), sk_l, sk_s)
-        log.info("%s: model trained on %d candles · proven skill buy AUC %.2f, sell AUC %.2f",
-                 key, pred.trained_rows, sk_l, sk_s)
-        return self.models[key]
+        pred, skill = train_pooled(frames, self.s, targets)
+        self.models[tf] = (pred, self.now(), skill)
+        log.info("%s: model trained on %d rows from %d coins · %s", tf, pred.trained_rows, len(frames),
+                 " · ".join(f"{k} skill buy {a:.2f} sell {b:.2f}" for k, (a, b) in skill.items()))
+        return self.models[tf]
 
     # ------------------------------------------------------------------------------------------- main loop
     def run_forever(self) -> None:
@@ -195,7 +208,7 @@ class Bot:
 
     def process(self, sym: str, tf: str) -> None:
         key = f"{sym}|{tf}"
-        recent = data.fetch_recent(self.ex, sym, tf, 600)
+        recent = self.market.recent(sym, tf, 600)
         if len(recent) < WARMUP + 2:
             return
         last_ts = int(recent["ts"].iat[-1])
@@ -207,12 +220,11 @@ class Bot:
         age = self.now() - (last_ts + TF_MS[tf])
         if age > TF_MS[tf] / 4:
             return                                             # stale candle (e.g. just restarted)
-        m = self.model(sym, tf)
-        if m is None:
+        m = self.model(tf)
+        if m is None or sym not in m[2]:
             return
-        pred, sk_l, sk_s = m[0], m[2], m[3]
-        htf = data.fetch_recent(self.ex, sym, HTF_FOR[tf], 400)
-        f = build(recent, tf, htf, self.fear_greed())
+        pred, (sk_l, sk_s) = m[0], m[2][sym]
+        f = self.market.live_frame(sym, tf, self.fear_greed(), candles=recent)
         pl, ps = pred.predict(f.iloc[[-1]])
         d = decide(f.iloc[-1], float(pl[0]), float(ps[0]), self.s, self.mood(sym), sk_l, sk_s)
         log.info("%s: %s · p(buy) %.2f p(sell) %.2f vote %+.2f %s · %s", key, d.action, d.p_long, d.p_short,

@@ -7,8 +7,8 @@
   "quote": "USDT",
   "symbols": ["BTC/USDT", "ETH/USDT"],
 
-  "_timeframes": "Day trading: 15m, 1h. Swing: 4h. Allowed: 15m, 30m, 1h, 2h, 4h.",
-  "timeframes": ["15m", "1h", "4h"],
+  "_timeframes": "Swing 4h tested best. Day trading 1h, 15m: about break-even in tests. Allowed: 15m, 30m, 1h, 2h, 4h.",
+  "timeframes": ["4h"],
 
   "risk_pct": 1.0,
   "max_open_positions": 2,
@@ -20,6 +20,12 @@
   "retrain_hours": 24,
   "use_news": true,
   "use_fear_greed": true,
+  "_use_futures_intel": "Funding, premium, open interest, taker flow + BTC as leader. Off: no measured gain in tests (see README).",
+  "use_futures_intel": false,
+  "use_archive": true,
+
+  "_train_coins": "The model learns from your symbols AND these coins together: more examples, less luck.",
+  "train_coins": ["BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "LINK", "LTC"],
 
   "settings": {
     "sl_atr": 1.5,
@@ -31,7 +37,9 @@
     "allow_wild": false,
     "news_block": -0.35,
     "allow_short": true,
+    "_fee_pct": "Per side. Binance spot 0.1, Binance futures 0.05.",
     "fee_pct": 0.1,
-    "slippage_pct": 0.02
+    "slippage_pct": 0.02,
+    "max_cost_r": 0.2
   }
 }

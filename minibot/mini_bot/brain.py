@@ -5,7 +5,8 @@ A trade is taken only when ALL of these agree:
   2. the experts' combined vote points the same way (at least `min_vote`)
   3. the market is not in a "wild" volatility spike (unless allowed)
   4. the model has PROVEN skill on this coin + timeframe recently (out-of-sample AUC ≥ min_skill)
-  5. live only: the news mood is not strongly against it and there is no major-risk event in the headlines
+  5. fees + slippage are small next to the stop distance (at most `max_cost_r` of it)
+  6. live only: the news mood is not strongly against it and there is no major-risk event in the headlines
 """
 from __future__ import annotations
 
@@ -30,12 +31,13 @@ class Settings:
     min_skill: float = 0.55        # model must have beaten a coin flip (0.50) by this much, out of sample
     news_block: float = -0.35      # news mood at or below this blocks buys (mirror for sells)
     allow_short: bool = True
-    fee_pct: float = 0.05          # per side
+    fee_pct: float = 0.05          # per side (Binance futures taker 0.05%, spot 0.1%)
     slippage_pct: float = 0.02     # per side
+    max_cost_r: float = 0.2        # skip trades where fees + slippage eat more than this share of the stop
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Settings":
-        d = d or {}
+        d = {k: v for k, v in (d or {}).items() if not k.startswith("_")}     # "_..." keys are comments
         unknown = set(d) - {f.name for f in fields(cls)}
         if unknown:
             raise ValueError(f"Unknown settings: {sorted(unknown)}")
@@ -101,6 +103,8 @@ def decide(row: pd.Series, p_long: float, p_short: float, s: Settings, mood: Moo
     if skill is not None and not (np.isfinite(skill) and skill >= s.min_skill):
         shown = f"{skill:.2f}" if skill is not None and np.isfinite(skill) else "not measured yet"
         d.reasons.append(f"model has not proven skill for {'buys' if side == 1 else 'sells'} here (AUC {shown}, need {s.min_skill})")
+    if cost > s.max_cost_r:
+        d.reasons.append(f"stop too tight for the fees: costs would eat {cost:.2f}R (max {s.max_cost_r}R)")
     if reg == "wild" and not s.allow_wild:
         d.reasons.append("market is in a volatility spike")
     if mood is not None:

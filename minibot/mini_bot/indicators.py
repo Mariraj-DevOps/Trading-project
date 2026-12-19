@@ -5,6 +5,8 @@ used for training, backtesting and live trading.
 """
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -76,8 +78,101 @@ def daily_series_to_candles(ltf: pd.DataFrame, daily: pd.DataFrame | None, col: 
     return m[col].fillna(default).to_numpy()
 
 
+def zscore(s: pd.Series, n: int) -> pd.Series:
+    m, sd = s.rolling(n, min_periods=max(10, n // 4)).mean(), s.rolling(n, min_periods=max(10, n // 4)).std()
+    return (s - m) / sd.replace(0, np.nan)
+
+
+def _asof(ltf_close_ms: np.ndarray, src: pd.DataFrame, cols: list[str], avail_ms: np.ndarray | None = None) -> pd.DataFrame:
+    """For each candle, the latest row of `src` that was already KNOWN when the candle closed."""
+    if src is None or len(src) == 0:
+        return pd.DataFrame({c: np.full(len(ltf_close_ms), np.nan) for c in cols})
+    r = src[cols].copy()
+    r["avail"] = (src["ts"].to_numpy() if avail_ms is None else avail_ms).astype("int64")
+    r = r.sort_values("avail")
+    left = pd.DataFrame({"avail": ltf_close_ms.astype("int64")})
+    m = pd.merge_asof(left, r, on="avail", direction="backward")
+    return m[cols].reset_index(drop=True)
+
+
+def intel_features(x: pd.DataFrame, tf: str, intel: dict | None) -> dict:
+    """Futures market intelligence (Binance USDT-M): who is aggressive, how crowded, how much money is in."""
+    n = len(x)
+    out = {c: np.full(n, np.nan) for c in INTEL_COLUMNS}
+    if not intel:
+        return out
+    close_ms = (x["ts"] + TF_MS[tf]).to_numpy()
+
+    fl = intel.get("flow")
+    if fl is not None and len(fl):                             # taker buy volume of the same candle
+        m = _asof(x["ts"].to_numpy(), fl, ["volume", "taker_buy_volume"])
+        vol = m["volume"].replace(0, np.nan)
+        imb = 2 * m["taker_buy_volume"] / vol - 1               # -1 all sellers hit the bid … +1 all buyers lift the ask
+        out["taker_imb"] = ema(imb, 3).to_numpy()
+        out["taker_imb_z"] = zscore(imb, 100).to_numpy()
+        delta = 2 * m["taker_buy_volume"] - m["volume"]
+        out["cvd_24"] = (delta.rolling(24).sum() / vol.rolling(24).sum()).to_numpy()
+
+    pr = intel.get("premium")
+    if pr is not None and len(pr):                             # premium index close of the same candle
+        m = _asof(x["ts"].to_numpy(), pr, ["premium"])
+        bps = m["premium"] * 1e4
+        out["prem"] = bps.to_numpy()
+        out["prem_z"] = zscore(bps, 200).to_numpy()
+        out["prem_chg"] = bps.diff(6).to_numpy()
+
+    fu = intel.get("funding")
+    if fu is not None and len(fu):                             # funding rate already SET before the candle closed
+        f = fu.sort_values("ts").reset_index(drop=True).copy()
+        f["fund"] = f["funding"] * 1e4
+        f["fund_z"] = zscore(f["fund"], 90)
+        f["fund_3d"] = f["fund"].rolling(9, min_periods=3).mean()
+        m = _asof(close_ms, f, ["fund", "fund_z", "fund_3d"])
+        for c in ("fund", "fund_z", "fund_3d"):
+            out[c] = m[c].to_numpy()
+
+    me = intel.get("metrics")
+    if me is not None and len(me):                             # open interest + positioning snapshots
+        m = _asof(close_ms, me, ["oi_value", "ls_acc", "top_ls_pos", "taker_ls"])
+        loi = np.log(m["oi_value"].where(m["oi_value"] > 0))
+        for k in (1, 6, 24):
+            out[f"oi_chg_{k}"] = (100 * loi.diff(k)).to_numpy()
+        out["oi_z"] = zscore(loi.diff(24), 100).to_numpy()
+        out["ls_acc_z"] = zscore(np.log(m["ls_acc"].where(m["ls_acc"] > 0)), 100).to_numpy()
+        out["top_ls_z"] = zscore(np.log(m["top_ls_pos"].where(m["top_ls_pos"] > 0)), 100).to_numpy()
+        out["taker_ls"] = ema(np.log(m["taker_ls"].where(m["taker_ls"] > 0)), 3).to_numpy()
+    return out
+
+
+def leader_features(x: pd.DataFrame, tf: str, leader: pd.DataFrame | None) -> dict:
+    """What BTC (the market leader) is doing, and how this coin is doing against it."""
+    n = len(x)
+    if leader is None or len(leader) == 0:
+        return {c: np.full(n, np.nan) for c in LEADER_COLUMNS}
+    b = leader.sort_values("ts").reset_index(drop=True).copy()
+    batr = rma(true_range(b), 14)
+    lc = np.log(b["close"])
+    unit = (batr / b["close"]).replace(0, np.nan)
+    for k in (1, 6, 24):
+        b[f"btc_ret_{k}"] = lc.diff(k) / unit
+    b["btc_dist_ema200"] = (b["close"] - ema(b["close"], 200)) / batr
+    b["btc_vol_rank"] = rolling_rank(batr / b["close"], 200)
+    cols = ["btc_ret_1", "btc_ret_6", "btc_ret_24", "btc_dist_ema200", "btc_vol_rank"]
+    m = _asof(x["ts"].to_numpy(), b, cols)                     # same candle (both closed at the same time)
+    out = {c: m[c].to_numpy() for c in cols}
+    out["rel_strength_24"] = x["ret_24"].to_numpy() - out["btc_ret_24"]
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ the feature table
-def features(df: pd.DataFrame, tf: str, htf: pd.DataFrame | None = None, fear_greed: pd.DataFrame | None = None) -> pd.DataFrame:
+def features(df: pd.DataFrame, tf: str, htf: pd.DataFrame | None = None, fear_greed: pd.DataFrame | None = None,
+             intel: dict | None = None, leader: pd.DataFrame | None = None) -> pd.DataFrame:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return _features(df, tf, htf, fear_greed, intel, leader)
+
+
+def _features(df, tf, htf, fear_greed, intel, leader) -> pd.DataFrame:
     x = df.reset_index(drop=True).copy()
     c, h, l, o, v = x["close"], x["high"], x["low"], x["open"], x["volume"]
     atr = rma(true_range(x), 14)
@@ -139,13 +234,15 @@ def features(df: pd.DataFrame, tf: str, htf: pd.DataFrame | None = None, fear_gr
     dt = pd.to_datetime(x["ts"], unit="ms", utc=True)
     hour = dt.dt.hour + dt.dt.minute / 60
     x["hour_sin"], x["hour_cos"] = np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24)
-    x["weekday"] = dt.dt.dayofweek.astype(float)
+    x["weekday"] = dt.dt.weekday.astype(float)
 
     # higher timeframe + market mood
     ctx = htf_context(x, tf, htf, HTF_FOR.get(tf, "1d"))
     x["htf_trend"], x["htf_rsi"] = ctx["htf_trend"].to_numpy(), ctx["htf_rsi"].to_numpy()
     x["fear_greed"] = daily_series_to_candles(x, fear_greed, "value", 50.0)
 
+    extra = {**intel_features(x, tf, intel), **leader_features(x, tf, leader)}
+    x = pd.concat([x, pd.DataFrame(extra, index=x.index)], axis=1)
     return x.replace([np.inf, -np.inf], np.nan)
 
 
@@ -157,4 +254,13 @@ FEATURE_COLUMNS = [
     "body", "upper_wick", "lower_wick", "hour_sin", "hour_cos", "weekday",
     "htf_trend", "htf_rsi", "fear_greed",
 ]
+INTEL_COLUMNS = [
+    "taker_imb", "taker_imb_z", "cvd_24",                       # aggressive buyers vs sellers
+    "prem", "prem_z", "prem_chg",                               # perpetual premium over spot
+    "fund", "fund_z", "fund_3d",                                # funding rate: how crowded and on which side
+    "oi_chg_1", "oi_chg_6", "oi_chg_24", "oi_z",                # money flowing into / out of positions
+    "ls_acc_z", "top_ls_z", "taker_ls",                         # long/short positioning
+]
+LEADER_COLUMNS = ["btc_ret_1", "btc_ret_6", "btc_ret_24", "btc_dist_ema200", "btc_vol_rank", "rel_strength_24"]
+ALL_FEATURES = FEATURE_COLUMNS + INTEL_COLUMNS + LEADER_COLUMNS
 WARMUP = 250   # candles needed before every column is meaningful
