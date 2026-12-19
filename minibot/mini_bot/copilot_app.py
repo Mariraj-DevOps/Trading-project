@@ -1,10 +1,11 @@
-"""Trade Copilot — the app. A page in your browser: permission board, trade plans, your open trades, guardrails, coach.
+"""Trade Copilot — the app: permission board, trade plans with charts, your open trades, guardrails, coach.
 
-    python -m mini_bot.copilot_app --config copilot.json --open
+    python -m mini_bot.copilot_app --config copilot.json --app      # its own app window (Edge or Chrome)
+    python -m mini_bot.copilot_app --config copilot.json --open     # a normal browser tab
 
-It never places orders. When you act on a plan in your broker, press "I placed this trade" so the Copilot can
-manage it with you and keep your guardrails and coach honest. Your journal is copilot_journal.json in this folder.
-Listens on this computer only (127.0.0.1) unless you pass --host.
+In practice mode it never sends orders: it shows them, and records the trade when you say you placed it. A broker
+set to "live" in the config sends orders only after you confirm on screen. Your journal is copilot_journal.json in
+the folder. Listens on this computer only (127.0.0.1) unless you pass --host.
 """
 from __future__ import annotations
 
@@ -12,6 +13,10 @@ import argparse
 import json
 import logging
 import os
+import shutil
+import socket
+import subprocess
+import sys
 import threading
 import urllib.parse
 import time
@@ -26,6 +31,30 @@ from .notify import Notifier
 log = logging.getLogger("mini.copilot_app")
 PAGE = os.path.join(os.path.dirname(__file__), "copilot.html")
 STATIC = os.path.join(os.path.dirname(__file__), "static")
+KINDS = {".js": "application/javascript", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+         ".txt": "text/plain; charset=utf-8"}
+MANIFEST = {
+    "name": "Trade Copilot", "short_name": "Copilot", "start_url": "/", "scope": "/", "display": "standalone",
+    "background_color": "#F5F6F3", "theme_color": "#7B1F24",
+    "description": "Grants or refuses permission to trade, with the plan, the chart and your broker's orders.",
+    "icons": [{"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+              {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+              {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+}
+# Installable-app worker: always asks the app first; shows the last page it saw if the app isn't running.
+WORKER = b"""
+const SHELL = "copilot-v1";
+self.addEventListener("install", e => self.skipWaiting());
+self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  e.respondWith(fetch(e.request).then(r => {
+    if (r.ok) { const c = r.clone(); caches.open(SHELL).then(k => k.put(e.request, c)); }
+    return r;
+  }).catch(() => caches.match(e.request)));
+});
+"""
 
 
 class App:
@@ -167,11 +196,18 @@ def make_handler(app: App):
                         self._send(200, app.desk.candles(q.get("market", ""), q.get("tf", "")))
                 except ValueError as e:
                     self._send(404, {"error": str(e)})
+            elif route == "/manifest.webmanifest":
+                self._send(200, json.dumps(MANIFEST).encode(), "application/manifest+json")
+            elif route == "/sw.js":
+                self._send(200, WORKER, "application/javascript")
+            elif route == "/favicon.ico":
+                with open(os.path.join(STATIC, "icon.ico"), "rb") as fh:
+                    self._send(200, fh.read(), "image/x-icon")
             elif route.startswith("/static/") and "/.." not in route:
                 path = os.path.join(STATIC, os.path.basename(route))
                 if os.path.isfile(path):
                     with open(path, "rb") as fh:
-                        self._send(200, fh.read(), "application/javascript" if path.endswith(".js") else "text/plain")
+                        self._send(200, fh.read(), KINDS.get(os.path.splitext(path)[1], "application/octet-stream"))
                 else:
                     self._send(404, {"error": "not found"})
             else:
@@ -197,23 +233,57 @@ def make_handler(app: App):
     return Handler
 
 
-def main() -> None:
+def browser_for_app() -> str | None:
+    """Edge or Chrome, which can open a page as its own app window (no tabs, no address bar)."""
+    names = ["msedge", "microsoft-edge", "google-chrome", "chrome", "chromium", "chromium-browser"]
+    found = [shutil.which(n) for n in names]
+    if sys.platform == "win32":
+        for root in filter(None, [os.environ.get(k) for k in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA")]):
+            found += [os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe"),
+                      os.path.join(root, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        found += ["/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    return next((f for f in found if f and os.path.isfile(f)), None)
+
+
+def open_window(url: str, app_window: bool) -> None:
+    exe = browser_for_app() if app_window else None
+    if exe:
+        subprocess.Popen([exe, f"--app={url}", "--window-size=1280,900"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        webbrowser.open(url)
+
+
+def already_running(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Trade Copilot app")
     ap.add_argument("--config", default="copilot.json")
     ap.add_argument("--folder", default=".", help="where your journal is kept")
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--refresh", type=float, default=5.0, help="minutes between price updates")
-    ap.add_argument("--open", action="store_true", help="open the browser")
-    a = ap.parse_args()
+    ap.add_argument("--open", action="store_true", help="open it in a browser tab")
+    ap.add_argument("--app", action="store_true", help="open it as its own app window (Edge or Chrome)")
+    a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    url = f"http://localhost:{a.port}"
+    if (a.app or a.open) and already_running(a.port):
+        print(f"Trade Copilot is already running: opening {url}")
+        return open_window(url, a.app)
     app = App(Desk(CopilotConfig.load(a.config), a.folder), a.refresh)
     threading.Thread(target=app.loop, daemon=True).start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(app))
-    url = f"http://localhost:{a.port}"
-    print(f"Trade Copilot: {url}   (first load downloads history and can take a few minutes; Ctrl+C to stop)")
-    if a.open:
-        webbrowser.open(url)
+    print(f"Trade Copilot: {url}   (first load downloads history and can take a few minutes)")
+    print("Keep this window open while you use it; close it (or Ctrl+C) to stop the Copilot and its alerts.")
+    if a.app or a.open:
+        open_window(url, a.app)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

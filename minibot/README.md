@@ -357,20 +357,44 @@ finished.
 - +0.2R a trade with 0.5% risk is about +0.1% of the account per trade. Expect many small losses (about half of
   trades), a few bigger wins, and quiet weeks with no permission at all. That's the honest shape of an edge.
 
-### Run it
+### Run it as an app
 
+Pick one of these; all three open the same Copilot in its own window, with its own icon on the taskbar.
+
+**A. Double-click (you already have Python).** After step 1 of the install above, double-click
+**`Trade Copilot.bat`** in the `minibot` folder (Mac/Linux: `trade-copilot.command`). The first time, it makes
+`copilot.json` from the example and puts a **Trade Copilot** shortcut on your desktop. A small black window stays
+open (minimised): that's the Copilot working and sending alerts. Close it to stop.
+
+**B. One file, no Python needed.** Build it once on your PC:
 ```bash
-copy copilot.example.json copilot.json
+python -m pip install pyinstaller
 ```
 ```bash
-python -m mini_bot.copilot_app --config copilot.json --open
+python build_app.py
 ```
-The first start downloads history (a few minutes for the crypto minute data); after that it updates every 5
-minutes. Set `account` to the money you trade with, and keep the `fx` rates roughly current. Your trades are
-kept in `copilot_journal.json`. To see the research table yourself:
+You get `dist\TradeCopilot.exe` (about 90 MB). Copy it into its own folder (it keeps `copilot.json`, your journal
+and its price cache next to itself), double-click it, and right-click its taskbar icon → **Pin to taskbar**. If you
+want Angel One orders inside the .exe, run `python -m pip install smartapi-python` before building.
+
+**C. Install from the page.** In Edge or Chrome, the Copilot shows an **Install as app** button at the top (or use
+the ⊕ icon in the address bar). It then opens from the Start menu like any app. The Copilot itself still has to be
+running (A or B) for the app window to show live prices.
+
+From the command line it's:
+```bash
+python -m mini_bot.copilot_app --config copilot.json --app
+```
+(`--open` instead of `--app` opens a normal browser tab.) The first start downloads years of history, which takes
+a few minutes; after that it starts in seconds and updates every 5 minutes. Set `account` to the money you trade
+with, and keep the `fx` rates roughly current. Your trades are kept in `copilot_journal.json`. Starting it again
+while it runs just brings up the window. To see the research table yourself:
 ```bash
 python -m mini_bot.copilot research --config copilot.json
 ```
+
+**On your phone:** the Copilot runs on your computer, so the phone gets its Telegram alerts (below) rather than the
+window. Your broker's own phone app is where you'd act on them.
 
 ### Charts, your broker, phone alerts
 

@@ -198,3 +198,27 @@ def test_place_flow_practice_and_live(tmp_path):
         app.action("/api/place", {**plan, "record": True})                  # real orders need on-screen confirmation
     r = app.action("/api/place", {**plan, "confirm": True, "record": True})
     assert r["placed"]["ok"] and r["trade"]["broker_ids"]["gtt_id"] == 5
+
+
+def test_installs_as_an_app(tmp_path):
+    from mini_bot.copilot_app import App, already_running, make_handler
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(App(make_desk(tmp_path))))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        page = urllib.request.urlopen(base + "/").read().decode()
+        assert 'rel="manifest"' in page and "serviceWorker" in page
+        m = json.loads(urllib.request.urlopen(base + "/manifest.webmanifest").read())
+        assert m["display"] == "standalone" and {i["sizes"] for i in m["icons"]} >= {"192x192", "512x512"}
+        for i in m["icons"]:
+            r = urllib.request.urlopen(base + i["src"])
+            assert r.headers["Content-Type"] == "image/png" and r.read()[:4] == b"\x89PNG"
+        r = urllib.request.urlopen(base + "/sw.js")
+        assert "javascript" in r.headers["Content-Type"] and b"/api/" in r.read()   # never caches live data
+        assert urllib.request.urlopen(base + "/favicon.ico").read()
+        assert already_running(port)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert not already_running(port)

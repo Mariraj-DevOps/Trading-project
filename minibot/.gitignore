@@ -22,3 +22,6 @@ copilot_journal.json
 copilot_journal.json.tmp
 trend_bot.log
 copilot_alerts.json
+build/
+dist/
+*.spec

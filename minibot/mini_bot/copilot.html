@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trade Copilot</title>
+<meta name="theme-color" content="#7B1F24">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -34,6 +38,9 @@
   .modes { display: inline-flex; border: 1px solid #C79A92; border-radius: 3px; overflow: hidden; }
   .modes button { background: none; border: 0; color: #F6EFE6; padding: 5px 12px; cursor: pointer; }
   .modes button[aria-pressed="true"] { background: #F6EFE6; color: var(--cover-deep); font-weight: 600; }
+  .install { background: none; border: 1px solid var(--thread); color: #F3E3B5; border-radius: 3px;
+    padding: 5px 12px; cursor: pointer; margin-left: 10px; }
+  .install:hover { background: rgba(184,145,47,.18); }
 
   /* the stamp: the one memorable thing */
   .stamp { display: inline-grid; place-items: center; min-width: 98px; padding: 6px 10px; border: 2.5px double currentColor;
@@ -144,6 +151,7 @@
     <div class="modes" role="group" aria-label="Detail">
       <button id="mSimple" aria-pressed="true">Simple</button><button id="mExpert" aria-pressed="false">Expert</button>
     </div>
+    <button class="install" id="installBtn" hidden title="Put the Copilot on your taskbar or Start menu as its own app">Install as app</button>
   </div>
 </header>
 
@@ -479,11 +487,21 @@ async function load() {
     S = s;
     if (!typing) render();
   } catch (e) {
-    $("banner").innerHTML = `<div class="banner">Can't reach the Copilot. Is <b>python -m mini_bot.copilot_app</b> still running?</div>`;
+    $("banner").innerHTML = `<div class="banner">Can't reach the Copilot. Start it again: double-click <b>Trade Copilot</b> (or run <b>python -m mini_bot.copilot_app --app</b>).</div>`;
   }
 }
 load();
 setInterval(load, 60000);
+
+// Installable app: Edge/Chrome offer "Install as app"; once installed it opens in its own window from the taskbar.
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+let installAsk = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installAsk = e; $("installBtn").hidden = false; });
+window.addEventListener("appinstalled", () => { $("installBtn").hidden = true; });
+$("installBtn").addEventListener("click", async () => {
+  if (!installAsk) return;
+  installAsk.prompt(); await installAsk.userChoice; installAsk = null; $("installBtn").hidden = true;
+});
 </script>
 </body>
 </html>
