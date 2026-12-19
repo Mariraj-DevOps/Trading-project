@@ -175,23 +175,33 @@ fixed before testing — so there is nothing to over-fit.
 4. **Equal risk**: every position loses the same 0.75% of the account if its stop is hit — gold and BTC weigh the same.
 5. **Exit**: a trailing stop 3 × ATR behind the best close (it sits **on the broker's server**), or when the trend fades.
 
-### Honest test results (so far)
+### Honest test results
 
-Tested here on 7 years of real daily data from Binance's archive (BTC, ETH, SOL, BNB, XRP, gold via the PAXG token,
-EUR, GBP, AUD), with costs and overnight swaps:
+**Main test: 20 years (2006–2026), 13 markets, free Yahoo daily data** — gold, silver, EUR, GBP, JPY, AUD, CAD,
+S&P 500, Nasdaq 100, DAX, oil, BTC, ETH — with estimated spreads and overnight swaps, at 0.75% risk per trade:
 
 | | Result |
 |---|---|
-| Per trade | **+0.07R**, profit factor 1.17, 293 trades, held ~24 days on average |
-| Per year | **+2.3%** at 0.75% risk per trade, worst fall 17%, Sharpe 0.34 |
-| Without overnight swaps | +3.9% a year, Sharpe 0.55 → **broker swap fees matter a lot** |
-| By period | 2020–22 +18%, **2023–24 −13%**, 2025–26 +13% |
-| By market | gold +0.31R, SOL +0.66R, BTC/ETH +0.2R; forex lost (EURUSD −0.26R) |
-| Robustness (27 variants of the main numbers) | **25 of 27 positive**, 0 to +6% a year |
+| Per trade | **+0.14R**, profit factor **1.37**, 1,117 trades, held ~31 days on average, 38% winners |
+| Per year | **+5.9%**, worst fall from a peak **17.7%**, Sharpe **0.68** |
+| Every 5-year period | 2007–11 +3.7% · 2012–16 +4.8% · 2017–21 +10.9% · 2022–26 +4.2% a year |
+| Losing years | 5 of 20: 2011 −1.9%, **2012 −7.2%**, 2015 −1.4%, 2019 −0.4%, **2023 −7.6%** |
+| Robustness: 27 variants of the main numbers | **all 27 positive**: +3.4% to +8.8% a year, Sharpe 0.49–0.84 |
+| Without BTC/ETH (11 markets) | still positive but weaker: +2.6% a year, PF 1.19, Sharpe 0.38 |
+| Best markets | BTC +0.67R, JPY +0.35R, ETH +0.33R, gold +0.16R, silver +0.13R, oil +0.11R; EUR/GBP/CAD/DAX ≈ 0 or slightly negative |
 
-What this means: a **real but modest** edge that survives changing its settings, with losing years in between.
-Gold and crypto trends carried it; forex was weak. More markets (indices, silver, oil, JPY, CAD) and a longer history
-should be tested before trusting it — run the backtest below on **your broker's** data.
+Second test: 7 years of Binance archive data (crypto, gold token, EUR/GBP/AUD): +0.07R per trade, +2.3% a year,
+25 of 27 variants positive — the same picture, smaller with fewer markets.
+
+What this means:
+- A **real, modest edge** that survives 20 years, every 5-year period and every settings variant — not luck,
+  not over-fitting. It is the classic trend-following result that professional "managed futures" funds live on.
+- It is **slow**: a few percent a year at 0.75% risk, with losing years. Doubling `risk_pct` to 1.5 roughly
+  doubles both the yearly result and the worst fall (≈ +12% a year, ≈ 35% drawdown). Don't go above that.
+- **Costs decide a lot**: your broker's spreads and especially overnight swaps (crypto CFDs can charge 10–20% a
+  year) — put the real numbers in `trend.json` and backtest on `--source mt5`.
+- Yahoo data for gold and oil are futures prices, a little different from a broker's spot CFD. Past results
+  don't guarantee future ones.
 
 ### Step by step
 
