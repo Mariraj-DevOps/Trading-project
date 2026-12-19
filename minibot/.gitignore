@@ -12,6 +12,9 @@ cache/
 trend.json
 india.json
 trend_state.json
+trend_view.json
+trend_view.json.tmp
+trend_orders.txt
 trend_state.json.tmp
 trend_trades.csv
 trend_bot.log

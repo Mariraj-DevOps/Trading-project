@@ -241,3 +241,34 @@ def test_cash_account_never_exceeds_its_money(tmp_path):
     assert "BUY" in text and "₹" in text and "judged on the daily close" in text
     assert "SELL" in text
     assert "Open positions" in bot.status() or "No open positions" in bot.status()
+
+
+def test_dashboard_reads_what_the_bot_writes(tmp_path):
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from mini_bot import dashboard
+
+    frames = {f"T{i}": daily(1400, seed=90 + i, regimes=True) for i in range(3)}
+    c = TrendConfig(markets=[{"name": n, "group": f"g{n}"} for n in frames], mode="alerts", data_source="csv",
+                    currency="₹", trend={"allow_short": False, "stop_on_close": True})
+    view = {"upto": 400}
+    bot = TrendBot(c, str(tmp_path), loader=lambda: {n: f.iloc[: view["upto"]] for n, f in frames.items()})
+    run_days(bot, view, 600, frames)
+    snap = dashboard.snapshot(str(tmp_path))
+    v = snap["view"]
+    assert v["currency"] == "₹" and len(v["markets"]) == 3
+    assert all(len(m["closes"]) == len(m["ma"]) == len(m["dates"]) for m in v["markets"])
+    assert {p["name"] for p in v["positions"]} == set(bot.state["positions"])
+    assert len(v["equity_log"]) >= 1 and snap["orders"] and snap["trades"]
+    assert all("pnl" in t for t in snap["trades"])
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.make_handler(str(tmp_path)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert "Trend Portfolio" in urllib.request.urlopen(base + "/").read().decode()
+        assert json.loads(urllib.request.urlopen(base + "/api/view").read())["view"]["mode"] == "alerts"
+    finally:
+        srv.shutdown()

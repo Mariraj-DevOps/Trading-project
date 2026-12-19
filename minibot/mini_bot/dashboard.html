@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trend Portfolio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,600;1,400&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cover: #7B1F24;      /* bahi-khata cloth */
+    --cover-deep: #5E1519;
+    --thread: #B8912F;     /* binding thread, the buy line */
+    --page: #F5F6F3;
+    --sheet: #FFFFFF;
+    --ink: #1E2B3A;
+    --muted: #66707C;
+    --rule: #D9DDE1;
+    --gain: #2F6B3F;
+    --loss: #B3261E;
+    --serif: "Spectral", Georgia, "Times New Roman", serif;
+    --sans: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--page); }
+  body { margin: 0; color: var(--ink); font: 15px/1.5 var(--sans); font-variant-numeric: tabular-nums; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--thread); outline-offset: 2px; }
+
+  /* ---------- cover ---------- */
+  .cover { background: var(--cover); color: #F6EFE6; border-bottom: 3px solid var(--thread); position: relative; }
+  .cover::after { content: ""; position: absolute; left: 0; right: 0; bottom: -9px; border-bottom: 1px dashed var(--thread); }
+  .cover-in { max-width: 1120px; margin: 0 auto; padding: 28px 24px 26px; display: grid;
+              grid-template-columns: 1fr auto; gap: 8px 32px; align-items: end; }
+  .cover h1 { margin: 0; font: 600 34px/1.1 var(--serif); letter-spacing: .2px; }
+  .cover .mode { margin: 6px 0 0; color: #E3CFC4; }
+  .worth { text-align: right; }
+  .worth .eq { font: 600 40px/1 var(--serif); }
+  .worth .chg { margin-top: 6px; color: #E3CFC4; }
+  .flags { grid-column: 1 / -1; display: flex; gap: 10px; flex-wrap: wrap; }
+  .flag { background: #F6EFE6; color: var(--cover-deep); border-radius: 2px; padding: 3px 10px; font-weight: 600; font-size: 13px; }
+
+  main { max-width: 1120px; margin: 0 auto; padding: 34px 24px 60px; }
+  section { margin-top: 44px; }
+  section:first-child { margin-top: 0; }
+  h2 { font: 600 22px/1.25 var(--serif); margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 16px; max-width: 70ch; }
+
+  /* ---------- orders ---------- */
+  .orders { list-style: none; margin: 0; padding: 0; }
+  .order { display: grid; grid-template-columns: 92px 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--rule); }
+  .order:last-child { border-bottom: 1px solid var(--rule); }
+  .stamp { align-self: start; text-align: center; font: 600 13px/1 var(--sans); padding: 7px 0; border: 1.5px solid currentColor;
+           border-radius: 2px; transform: rotate(-2deg); }
+  .stamp.buy { color: var(--gain); } .stamp.sell { color: var(--loss); } .stamp.other { color: var(--muted); }
+  .order p { margin: 0; font: 18px/1.45 var(--serif); max-width: 72ch; }
+  .order time { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .quiet { font: italic 19px/1.45 var(--serif); color: var(--muted); margin: 0; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--muted); }
+  details .order p { font-size: 16px; }
+
+  /* ---------- line-up: the memorable part ---------- */
+  .lineup { background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 6px 0 10px; }
+  .scale, .row { display: grid; grid-template-columns: 150px 1fr 170px; gap: 18px; align-items: center; padding: 0 20px; }
+  .scale { color: var(--muted); font-size: 12px; height: 30px; }
+  .scale .ticks { position: relative; height: 100%; }
+  .scale .ticks span { position: absolute; top: 8px; transform: translateX(-50%); }
+  .row { height: 40px; width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+  .row:hover { background: #F3F4F1; }
+  .row[aria-pressed="true"] { background: #EFEDE6; }
+  .row .nm { font-weight: 600; }
+  .row .nm small { display: block; font-weight: 400; color: var(--muted); font-size: 12px; line-height: 1.1; }
+  .track { position: relative; height: 100%; margin: 0 11px; }
+  .scale .ticks { margin: 0 11px; }
+  .track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--rule); }
+  .zero { position: absolute; top: 25%; bottom: 25%; border-left: 1px solid #B9BEC4; }
+  .thread { position: absolute; top: -6px; bottom: -6px; border-left: 2px solid var(--thread); }
+  .tail { position: absolute; top: 50%; height: 2px; margin-top: -1px; background: #9AA3AD; }
+  .bead { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+          border: 2px solid var(--ink); background: var(--sheet); }
+  .bead.zone { border-color: var(--thread); background: #F4E8C8; }
+  .bead.held { width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 2px solid var(--cover-deep); background: var(--cover);
+               box-shadow: 0 0 0 3px #F1DCD5; }
+  .row .st { font-size: 14px; }
+  .row .st b { font-weight: 600; } .row .st .sc { color: var(--muted); margin-left: 6px; }
+  .threadnote { color: var(--muted); font-size: 13px; margin: 10px 20px 0; }
+  .threadnote i { display: inline-block; width: 14px; border-top: 2px solid var(--thread); vertical-align: middle; margin-right: 6px; }
+
+  /* ---------- charts and holdings ---------- */
+  .detail { margin-top: 16px; background: var(--sheet); border: 1px solid var(--rule); border-left: 4px solid var(--thread);
+            border-radius: 3px; padding: 18px 20px; }
+  .detail h3, .hold h3 { font: 600 19px/1.2 var(--serif); margin: 0; }
+  .meta { color: var(--muted); margin: 2px 0 10px; font-size: 14px; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .legend i { display: inline-block; width: 18px; vertical-align: middle; margin-right: 6px; border-top: 2px solid; }
+  .holds { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; }
+  .hold { background: var(--sheet); border: 1px solid var(--rule); border-top: 4px solid var(--cover); border-radius: 3px; padding: 16px 18px 14px; }
+  .hold .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .pl { font: 600 20px/1 var(--serif); white-space: nowrap; }
+  .pos { color: var(--gain); } .neg { color: var(--loss); }
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 0; }
+  .facts div { border-top: 1px solid var(--rule); padding-top: 6px; }
+  .facts dt { color: var(--muted); font-size: 12px; } .facts dd { margin: 0; font-weight: 600; }
+
+  /* ---------- account and trade book ---------- */
+  .acct { display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; align-items: start; }
+  .sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 18px 20px; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; margin: 0; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; font-weight: 600; text-align: right; }
+  table { width: 100%; border-collapse: collapse; background: var(--sheet); border: 1px solid var(--rule); }
+  th, td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+  th { font-weight: 600; color: var(--muted); font-size: 13px; background: #FAFAF8; }
+  th:nth-child(-n+2), td:nth-child(-n+2), td:last-child, th:last-child { text-align: left; }
+  .tablewrap { overflow-x: auto; }
+  .banner { background: #FCEDEA; color: var(--loss); border: 1px solid #F0C4BC; padding: 10px 14px; border-radius: 3px; margin-bottom: 20px; }
+  .empty { max-width: 62ch; }
+  .empty code { background: var(--sheet); border: 1px solid var(--rule); padding: 2px 6px; border-radius: 2px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 50px; }
+
+  @media (max-width: 760px) {
+    .cover-in { grid-template-columns: 1fr; } .worth { text-align: left; }
+    .scale, .row { grid-template-columns: 96px 1fr 92px; gap: 10px; padding: 0 12px; }
+    .row .st .sc, .scale .ticks .e { display: none; }
+    .acct { grid-template-columns: 1fr; }
+    .order { grid-template-columns: 70px 1fr; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .bead { transition: left .6s ease; }
+  }
+</style>
+</head>
+<body>
+<header class="cover">
+  <div class="cover-in">
+    <div>
+      <h1>Trend Portfolio</h1>
+      <p class="mode" id="mode">Waiting for the bot…</p>
+    </div>
+    <div class="worth">
+      <div class="eq" id="equity">—</div>
+      <div class="chg" id="change"></div>
+    </div>
+    <div class="flags" id="flags"></div>
+  </div>
+</header>
+
+<main id="main">
+  <div id="banner"></div>
+  <div id="content"></div>
+  <footer id="foot">This page only reads the bot's files. It refreshes every minute.</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let V = null, selected = null, cur = "";
+
+function money(v, signed) {
+  if (v == null || isNaN(v)) return "—";
+  const loc = cur === "₹" ? "en-IN" : "en-US";
+  const s = Math.abs(v).toLocaleString(loc, {maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2, minimumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2});
+  const sign = v < 0 ? "−" : (signed ? "+" : "");
+  return sign + cur + s;
+}
+function price(v) {
+  const loc = cur === "₹" ? "en-IN" : "en-US";
+  const d = v >= 100 ? 2 : (v >= 1 ? 3 : 5);
+  return cur + v.toLocaleString(loc, {minimumFractionDigits: 2, maximumFractionDigits: d});
+}
+const sgn = (v, d = 2) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
+const cls = v => v > 0 ? "pos" : (v < 0 ? "neg" : "");
+function niceDate(s) {
+  const d = new Date(s.length <= 10 ? s + "T00:00:00" : s);
+  return isNaN(d) ? s : d.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"});
+}
+function daysSince(s) { return Math.max(0, Math.round((Date.now() - new Date(s + "T00:00:00")) / 864e5)); }
+
+const MODES = {
+  alerts: "Alerts: the bot writes the orders, you place them in your broker app",
+  paper: "Paper money with real prices",
+  demo: "MT5 demo account: the bot places the orders",
+  live: "MT5 real account: the bot places the orders",
+};
+
+/* ----------------------------------------------------------- line chart */
+function chart(m, opt = {}) {
+  const W = opt.w || 980, H = opt.h || 260, L = 4, R = 70, T = 10, B = 22;
+  const c = m.closes, ma = m.ma, n = c.length;
+  if (!n) return "";
+  const lines = [...c, ...ma.filter(v => v != null)];
+  if (opt.stop != null) lines.push(opt.stop);
+  if (opt.entry != null) lines.push(opt.entry);
+  let lo = Math.min(...lines), hi = Math.max(...lines);
+  const pad = (hi - lo) * 0.06 || hi * 0.01; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / Math.max(1, n - 1);
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const path = arr => arr.map((v, i) => v == null ? "" : `${i && arr[i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.name)}: last ${n} daily closes">`;
+  // month marks
+  let lastM = "";
+  m.dates.forEach((d, i) => {
+    const mo = d.slice(0, 7);
+    if (mo !== lastM && i > 0 && d.slice(5, 7) % 3 === 1) {
+      s += `<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}" stroke="#ECEEF0"/>`;
+      s += `<text x="${x(i) + 3}" y="${H - 6}" font-size="11" fill="#66707C">${new Date(d + "T00:00:00").toLocaleDateString("en-GB", {month: "short", year: "2-digit"})}</text>`;
+    }
+    lastM = mo;
+  });
+  s += `<path d="${path(ma)}" fill="none" stroke="#9AA3AD" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+  s += `<path d="${path(c)}" fill="none" stroke="#1E2B3A" stroke-width="1.8" stroke-linejoin="round"/>`;
+  if (opt.stop != null) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(opt.stop)}" y2="${y(opt.stop)}" stroke="#B3261E" stroke-width="1.5"/>`;
+    s += `<text x="${W - R + 6}" y="${y(opt.stop) + 4}" font-size="12" fill="#B3261E">stop</text>`;
+  }
+  if (opt.entry != null) {
+    let i = opt.opened ? m.dates.findIndex(d => d >= opt.opened) : -1;
+    if (i < 0) i = n - 1;
+    s += `<circle cx="${x(i)}" cy="${y(opt.entry)}" r="5" fill="#B8912F" stroke="#fff" stroke-width="1.5"/>`;
+  }
+  s += `<circle cx="${x(n - 1)}" cy="${y(c[n - 1])}" r="3.5" fill="#1E2B3A"/>`;
+  s += `<text x="${W - R + 6}" y="${y(c[n - 1]) + 4}" font-size="12" font-weight="600" fill="#1E2B3A">${esc(price(c[n - 1]))}</text>`;
+  return s + "</svg>";
+}
+const legend = (stop, entry) => `<div class="legend"><span><i style="border-color:#1E2B3A"></i>Daily close</span>
+  <span><i style="border-color:#9AA3AD;border-top-style:dashed"></i>100-day average</span>
+  ${stop ? '<span><i style="border-color:#B3261E"></i>Stop</span>' : ""}
+  ${entry ? '<span><i style="border-color:#B8912F;border-top-width:6px;width:6px;border-radius:3px"></i>Bought here</span>' : ""}</div>`;
+
+/* ----------------------------------------------------------- sections */
+function ordersSection(orders) {
+  const verb = t => /^(BUY back|SELL|CLOSE)/.test(t) ? ["sell", t.startsWith("BUY back") ? "Buy back" : (t.startsWith("CLOSE") ? "Close" : "Sell")]
+    : /^BUY/.test(t) ? ["buy", "Buy"] : /^MOVE/.test(t) ? ["other", "Move stop"] : ["other", "Check"];
+  const item = o => { const [k, label] = verb(o.text);
+    return `<li class="order"><span class="stamp ${k}">${label}</span><div><p>${esc(o.text)}</p><time>${esc(niceDate(o.date))}</time></div></li>`; };
+  if (V.mode === "demo" || V.mode === "live")
+    return `<section><h2>Orders</h2><p class="quiet">The bot places orders itself in this mode. See them in MetaTrader 5, in the Trade tab.</p></section>`;
+  const last = orders.length ? orders[orders.length - 1].date : null;
+  const today = orders.filter(o => o.date === last);
+  const fresh = last && daysSince(last) <= 3;
+  let s = `<section><h2>For the next session</h2>`;
+  if (fresh && today.length) {
+    s += `<p class="lede">Place these in your broker app. Market orders are fine. The bot already counts them as done.</p>`;
+    s += `<ul class="orders">${today.map(item).join("")}</ul>`;
+  } else {
+    s += `<p class="quiet">Nothing to place. The bot looks again after the next daily close.</p>`;
+  }
+  const older = orders.filter(o => !(fresh && o.date === last)).reverse();
+  if (older.length) s += `<details><summary>Earlier orders (${older.length})</summary><ul class="orders">${older.map(item).join("")}</ul></details>`;
+  return s + "</section>";
+}
+
+function lineupSection() {
+  const st = V.settings, held = Object.fromEntries(V.positions.map(p => [p.name, p]));
+  const ms = [...V.markets].sort((a, b) => b.score - a.score);
+  const X = v => (Math.max(-1, Math.min(1, v)) + 1) * 50;
+  const state = m => held[m.name] ? ["held", "<b>Held</b>"]
+    : m.long_ok ? ["zone", "<b>Buy zone</b>"]
+    : m.short_ok ? ["zone", "<b>Sell zone</b>"]
+    : m.score >= st.entry ? ["", "Under its average"]
+    : m.score >= st.entry - 0.05 ? ["", "Near the line"]
+    : m.score <= -st.entry && st.allow_short ? ["", "Under its average"]
+    : ["", m.score < 0 ? "Falling" : "Watching"];
+  const thr = `<span class="thread" style="left:${X(st.entry)}%"></span>` + (st.allow_short ? `<span class="thread" style="left:${X(-st.entry)}%"></span>` : "");
+  let s = `<section><h2>Trend line-up</h2>
+    <p class="lede">Every market, strongest trend first. A market can be bought once it crosses the gold line and is above its 100-day average.
+    Click a market to see its year.</p><div class="lineup" role="group" aria-label="Trend scores">
+    <div class="scale" aria-hidden="true"><span></span><div class="ticks">
+      <span style="left:0%">−1</span><span style="left:50%">0</span><span class="e" style="left:${X(st.entry)}%">${sgn(st.entry)}</span><span style="left:100%">+1</span>
+    </div><span></span></div>`;
+  for (const m of ms) {
+    const [k, label] = state(m), x = X(m.score), z = 50;
+    s += `<button class="row" data-m="${esc(m.name)}" aria-pressed="${selected === m.name}">
+      <span class="nm">${esc(m.name)}<small>${esc(m.group.replace(/_/g, " "))}</small></span>
+      <span class="track"><span class="zero" style="left:50%"></span>${thr}
+        <span class="tail" style="left:${Math.min(x, z)}%;width:${Math.abs(x - z)}%"></span>
+        <span class="bead ${k}" style="left:${x}%"></span></span>
+      <span class="st">${label}<span class="sc">${sgn(m.score)}</span></span></button>`;
+  }
+  s += `<p class="threadnote"><i></i>Buy line at ${sgn(st.entry)}. Red seal: you hold it. Gold ring: ready to buy when a slot is free.</p></div>`;
+  s += `<div id="detail"></div></section>`;
+  return s;
+}
+
+function detailHTML(name) {
+  const m = V.markets.find(x => x.name === name);
+  if (!m) return "";
+  const p = V.positions.find(x => x.name === name);
+  const above = m.close > m.trend_ma;
+  return `<div class="detail"><h3>${esc(m.name)}</h3>
+    <p class="meta">Trend score ${sgn(m.score)} · close ${esc(price(m.close))} is ${above ? "above" : "below"} its 100-day average ${esc(price(m.trend_ma))}
+    · last day ${esc(niceDate(m.date))}</p>
+    <div class="chart">${chart(m, p ? {stop: p.stop, entry: p.entry, opened: p.opened} : {})}</div>${legend(!!p, !!p)}</div>`;
+}
+
+function holdingsSection() {
+  const P = V.positions;
+  let s = `<section><h2>What you hold</h2>`;
+  if (!P.length) return s + `<p class="quiet">No open positions. The bot waits for a market to cross the buy line.</p></section>`;
+  s += `<p class="lede">Each stop is ${V.settings.stop_on_close ? "judged on the daily close" : "an order on the broker's server"}. It only moves up as the trend runs.</p><div class="holds">`;
+  for (const p of P) {
+    const m = V.markets.find(x => x.name === p.name);
+    const toStop = (p.mark - p.stop) / p.mark * 100 * p.side;
+    s += `<article class="hold"><div class="top"><div><h3>${esc(p.name)}</h3>
+      <div class="meta">${p.side === 1 ? "Bought" : "Sold"} ${p.lots} at ${esc(price(p.entry))}, ${esc(niceDate(p.opened))}</div></div>
+      <div class="pl ${cls(p.pnl ?? p.R)}">${p.pnl != null ? esc(money(p.pnl, true)) : sgn(p.R) + "R"}</div></div>
+      ${m ? `<div class="chart">${chart(m, {stop: p.stop, entry: p.entry, opened: p.opened, w: 420, h: 190})}</div>` : ""}
+      <dl class="facts"><div><dt>Now</dt><dd>${esc(price(p.mark))}</dd></div>
+      <div><dt>Stop</dt><dd>${esc(price(p.stop))}</dd></div>
+      <div><dt>Room to stop</dt><dd>${toStop.toFixed(1)}%</dd></div>
+      <div><dt>Result</dt><dd class="${cls(p.R)}">${sgn(p.R)}R</dd></div>
+      <div><dt>Held</dt><dd>${daysSince(p.opened) === 0 ? "Since today" : daysSince(p.opened) === 1 ? "1 day" : daysSince(p.opened) + " days"}</dd></div>
+      <div><dt>Value</dt><dd>${esc(money(p.lots * p.mark))}</dd></div></dl></article>`;
+  }
+  return s + `</div>${legend(true, true)}</section>`;
+}
+
+function equityChart(log) {
+  if (log.length < 2) return `<p class="quiet">The curve starts after the second daily update.</p>`;
+  const W = 640, H = 200, L = 4, R = 80, T = 10, B = 22, v = log.map(e => e[1]);
+  let lo = Math.min(...v), hi = Math.max(...v); const pad = (hi - lo) * 0.1 || hi * 0.005; lo -= pad; hi += pad;
+  const x = i => L + (W - L - R) * i / (v.length - 1), y = q => T + (H - T - B) * (1 - (q - lo) / (hi - lo));
+  const d = v.map((q, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(q).toFixed(1)}`).join("");
+  const start = V.start_equity ?? v[0];
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Account value by day">`;
+  if (start >= lo && start <= hi) s += `<line x1="${L}" x2="${W - R}" y1="${y(start)}" y2="${y(start)}" stroke="#B8912F" stroke-dasharray="4 4"/><text x="${W - R + 6}" y="${y(start) + 4}" font-size="12" fill="#8A6C22">start</text>`;
+  s += `<path d="${d} L${x(v.length - 1)},${H - B} L${x(0)},${H - B} Z" fill="#7B1F24" opacity=".07"/>`;
+  s += `<path d="${d}" fill="none" stroke="#7B1F24" stroke-width="2"/>`;
+  s += `<text x="${L}" y="${H - 6}" font-size="11" fill="#66707C">${esc(niceDate(log[0][0]))}</text>`;
+  s += `<text x="${W - R}" y="${H - 6}" font-size="11" fill="#66707C" text-anchor="end">${esc(niceDate(log[log.length - 1][0]))}</text>`;
+  return s + "</svg>";
+}
+
+function accountSection(trades) {
+  const eq = V.equity, peak = Math.max(V.peak || eq, eq), dd = (peak - eq) / peak * 100;
+  const wins = trades.filter(t => (t.R ?? 0) > 0).length;
+  const sumR = trades.reduce((a, t) => a + (t.R ?? 0), 0);
+  return `<section><h2>The account</h2><div class="acct">
+    <div class="sheet"><div class="chart">${equityChart(V.equity_log || [])}</div></div>
+    <div class="sheet"><dl class="kv">
+      ${V.start_equity != null ? `<dt>Started with</dt><dd>${esc(money(V.start_equity))}</dd>` : ""}
+      <dt>Worth now</dt><dd>${esc(money(eq))}</dd>
+      <dt>Best so far</dt><dd>${esc(money(peak))}</dd>
+      <dt>Below the best</dt><dd class="${dd > 0.05 ? "neg" : ""}">${dd.toFixed(1)}%</dd>
+      <dt>Closed trades</dt><dd>${trades.length}</dd>
+      <dt>Winners</dt><dd>${trades.length ? `${wins} of ${trades.length}` : "—"}</dd>
+      <dt>Average per trade</dt><dd class="${cls(sumR)}">${trades.length ? sgn(sumR / trades.length) + "R" : "—"}</dd>
+      <dt>Risk on each trade</dt><dd>${V.settings.risk_pct}% of the account</dd>
+    </dl></div></div></section>`;
+}
+
+function tradesSection(trades) {
+  const why = { stop: "Hit its stop", trend_faded: "Trend faded", manual_closeall: "Closed by you" };
+  let s = `<section><h2>Trade book</h2>`;
+  if (!trades.length) return s + `<p class="quiet">No closed trades yet. About half of all trades end as small losses; the few long trends pay for them.</p></section>`;
+  s += `<div class="tablewrap"><table><thead><tr><th>Closed</th><th>Market</th><th>Units</th><th>Bought</th><th>Sold</th><th>Profit</th><th>R</th><th>Why</th></tr></thead><tbody>`;
+  for (const t of [...trades].reverse()) {
+    const buy = t.side === "buy";
+    s += `<tr><td>${esc(niceDate((t.closed_utc || "").slice(0, 10)))}</td><td>${esc(t.market)}</td><td>${t.lots ?? "—"}</td>
+      <td>${t.entry != null ? esc(price(buy ? t.entry : t.exit)) : "—"}</td><td>${t.exit != null ? esc(price(buy ? t.exit : t.entry)) : "—"}</td>
+      <td class="${cls(t.pnl)}">${esc(money(t.pnl, true))}</td><td class="${cls(t.R)}">${t.R != null ? sgn(t.R) : "—"}</td>
+      <td>${esc(why[t.reason] || t.reason || "")}</td></tr>`;
+  }
+  return s + "</tbody></table></div></section>";
+}
+
+/* ----------------------------------------------------------- render */
+function render(data) {
+  V = data.view;
+  if (!V) {
+    $("content").innerHTML = `<section class="empty"><h2>Nothing to show yet</h2>
+      <p>Run the bot once in another window. This page fills in by itself within a minute.</p>
+      <p><code>python -m mini_bot.trend_bot --config india.json</code></p>
+      <p>Start the dashboard in the same folder the bot runs in.</p></section>`;
+    return;
+  }
+  cur = V.currency || "";
+  $("mode").textContent = MODES[V.mode] || V.mode;
+  $("equity").textContent = money(V.equity);
+  const base = V.start_equity;
+  $("change").textContent = (base ? `${money(V.equity - base, true)} since the start · ` : "") + `updated ${new Date(V.generated).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}`;
+  const flags = [];
+  if (V.halted) flags.push("New trades halted: the account fell past its drawdown limit");
+  if (V.paused) flags.push("Paused by the STOP file: no new trades");
+  const age = (Date.now() - new Date(V.generated)) / 36e5;
+  if (age > 30) flags.push(`The bot last ran ${Math.round(age / 24)} days ago`);
+  $("flags").innerHTML = flags.map(f => `<span class="flag">${esc(f)}</span>`).join("");
+
+  $("content").innerHTML = ordersSection(data.orders) + lineupSection() + holdingsSection() + accountSection(data.trades) + tradesSection(data.trades);
+  if (selected) $("detail").innerHTML = detailHTML(selected);
+  document.querySelectorAll(".row").forEach(b => b.addEventListener("click", () => {
+    selected = selected === b.dataset.m ? null : b.dataset.m;
+    document.querySelectorAll(".row").forEach(r => r.setAttribute("aria-pressed", r.dataset.m === selected));
+    $("detail").innerHTML = selected ? detailHTML(selected) : "";
+  }));
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/view", {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    $("banner").innerHTML = "";
+    render(await r.json());
+  } catch (e) {
+    $("banner").innerHTML = `<div class="banner">Can't read the bot's files right now. Check that <b>python -m mini_bot.dashboard</b> is still running; the page tries again every minute.</div>`;
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

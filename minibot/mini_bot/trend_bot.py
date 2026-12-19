@@ -136,6 +136,7 @@ class TrendBot:
                                                             {"mt5": cfg.mt5, "csv_folder": cfg.csv_folder}))
         self.notify = notifier or Notifier()
         self.state_path = os.path.join(folder, "trend_state.json")
+        self.view_path = os.path.join(folder, "trend_view.json")
         self.journal_path = os.path.join(folder, "trend_trades.csv")
         self.state = {"positions": {}, "last_bar": {}, "peak": None, "halted": False}
         if os.path.exists(self.state_path):
@@ -191,11 +192,12 @@ class TrendBot:
             self.notify.send("CLOSEALL file found: all Trend Portfolio positions closed, bot stopped.")
             return "exit"
         now_ms = now_ms or int(time.time() * 1000)
-        fresh, latest = [], {}
+        fresh, latest, sigs = [], {}, {}
         for name, df in data.items():
             if name not in self.markets or len(df) < max(self.s.lookbacks) + 30:
                 continue
             sig = signals(df, self.s)
+            sigs[name] = sig
             row = sig.iloc[-1]
             if now_ms - int(row["ts"]) > 5 * DAY:            # market closed / stale feed: no decisions on old data
                 continue
@@ -212,8 +214,57 @@ class TrendBot:
             held = {n: p["side"] for n, p in P.items()}
             for name, side, score in plan({n: latest[n] for n in fresh}, held, self.markets, self.s):
                 self._open(name, side, latest[name], score)
+        self._log_equity(now_ms)
         self.save()
+        self.write_view(sigs)
         return None
+
+    # ------------------------------------------------------------------------------------------ dashboard
+    def _log_equity(self, now_ms: int) -> None:
+        day = str(datetime.fromtimestamp(now_ms / 1000, timezone.utc).date())
+        log_ = self.state.setdefault("equity_log", {})
+        log_[day] = round(float(self.broker.equity()), 2)
+        for k in sorted(log_)[:-2000]:
+            log_.pop(k)
+
+    def write_view(self, sigs: dict, days: int = 260) -> None:
+        """Snapshot for the dashboard (python -m mini_bot.dashboard): account, positions, every market's trend."""
+        P = self.state["positions"]
+        markets = []
+        for name, sig in sigs.items():
+            t = sig.tail(days)
+            last = t.iloc[-1]
+            m = self.markets[name]
+            markets.append({
+                "name": name, "group": m.group, "score": round(float(last["score"]), 3),
+                "long_ok": bool(last["long_ok"]), "short_ok": bool(last["short_ok"] and self.s.allow_short),
+                "close": float(last["close"]), "trend_ma": float(last["trend_ma"]), "atr": float(last["atr"]),
+                "date": str(last["date"].date()),
+                "closes": [round(float(v), 4) for v in t["close"]],
+                "ma": [round(float(v), 4) for v in t["trend_ma"]],
+                "dates": [str(d.date()) for d in t["date"]],
+            })
+        positions = []
+        for n, p in P.items():
+            mark = float(sigs[n]["close"].iat[-1]) if n in sigs else p["entry"]
+            positions.append({**{k: p[k] for k in ("side", "lots", "entry", "stop", "risk", "opened")}, "name": n,
+                              "mark": mark, "pnl": p["side"] * (mark - p["entry"]) * p["lots"] if self.paper else None,
+                              "R": p["side"] * (mark - p["entry"]) / p["risk"] if p["risk"] else 0.0})
+        view = {
+            "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "mode": self.cfg.mode, "currency": self.cfg.currency, "equity": float(self.broker.equity()),
+            "start_equity": self.cfg.paper_start_equity if self.paper else None,
+            "peak": self.state["peak"], "halted": self.state["halted"],
+            "paused": os.path.exists(os.path.join(self.folder, "STOP")),
+            "settings": {"entry": self.s.entry, "allow_short": self.s.allow_short, "max_positions": self.s.max_positions,
+                         "risk_pct": self.s.risk_pct, "stop_atr": self.s.stop_atr, "stop_on_close": self.s.stop_on_close},
+            "markets": markets, "positions": positions,
+            "equity_log": sorted(self.state.get("equity_log", {}).items()),
+        }
+        tmp = self.view_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(view, fh, default=float)
+        os.replace(tmp, self.view_path)
 
     # ------------------------------------------------------------------------------------------ steps
     def _daily_update(self, name: str, row) -> None:

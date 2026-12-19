@@ -291,3 +291,18 @@ python -m mini_bot.trend_bot --config india.json --status
 ```
 Set `paper_start_equity` to the money you actually set aside. Tax: short-term (under 1 year) and long-term capital
 gains on ETFs are taxed differently, and gold/silver ETFs have their own rules; frequent switching costs tax.
+
+## Dashboard — see what the bot is doing
+
+A page in your browser shows today's orders, every market on the trend line-up (with the buy line), each holding
+with its chart and stop, the account curve and the trade book. Run it in a second window, in the same folder as
+the bot:
+
+```bash
+python -m mini_bot.dashboard --open
+```
+
+It opens http://localhost:8765 and refreshes every minute. It only reads the bot's files (`trend_view.json`, which
+the bot writes after each check, `trend_orders.txt`, `trend_trades.csv`); it can't place or change orders, and only
+this computer can open it. The page fills in after the bot has run once. Works for every mode: alerts, paper, MT5
+demo and live.
