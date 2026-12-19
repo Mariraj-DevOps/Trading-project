@@ -166,17 +166,24 @@ if exitSig
 //---------------------------------------------------------------------------------------------------------------------
 // ENTRY
 //---------------------------------------------------------------------------------------------------------------------
+// A resumption candle ends the pullback whether or not a trade is taken — otherwise the pullback low goes stale
+// while a trade is open and every later setup is wrongly skipped as "stop too wide".
+longResume  = pbDir == 1  and upTrend and close > emaF and close > open and close > high[1]
+shortResume = pbDir == -1 and dnTrend and close < emaF and close < open and close < low[1]
+longTrig    = side == 0 and longResume  and strong
+shortTrig   = side == 0 and shortResume and strong
+float pbExtUsed = pbExt
+if done and (longResume or shortResume)
+    pbDir := 0
 longSetup  = side == 0 and pbDir == 1  and upTrend and strong
 shortSetup = side == 0 and pbDir == -1 and dnTrend and strong
-longTrig   = longSetup  and close > emaF and close > open and close > high[1]
-shortTrig  = shortSetup and close < emaF and close < open and close < low[1]
 
 bool buySig  = false
 bool sellSig = false
 
 if done and not exitSig and (longTrig or shortTrig)
     int   d   = longTrig ? 1 : -1
-    float sl0 = d == 1 ? pbExt - slPad * atr : pbExt + slPad * atr
+    float sl0 = d == 1 ? pbExtUsed - slPad * atr : pbExtUsed + slPad * atr
     float r0  = math.abs(close - sl0)
     if r0 > 0 and r0 <= maxRisk * atr
         side  := d
@@ -190,7 +197,6 @@ if done and not exitSig and (longTrig or shortTrig)
         hit1  := false
         hit2  := false
         hit3  := false
-        pbDir := 0
         buySig  := d == 1
         sellSig := d == -1
         string txt = (d == 1 ? "▲ BUY  " : "▼ SELL  ") + fmt(entry) + "\nSL  " + fmt(stop) + "\nTP  " + fmt(t1) + " · " + fmt(t2) + " · " + fmt(t3)

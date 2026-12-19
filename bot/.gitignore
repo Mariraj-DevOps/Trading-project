@@ -1,0 +1,10 @@
+config.json
+state.json
+state.json.tmp
+trades.csv
+bot.log
+STOP
+CLOSEALL
+.env
+__pycache__/
+.pytest_cache/
