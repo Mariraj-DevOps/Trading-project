@@ -374,8 +374,10 @@ def test_archive_download_parse_and_cache(tmp_path, monkeypatch):
     assert len(calls) < 2 * n                                 # finished months/days come from the cache
 
 
-def test_market_builds_pooled_frames_with_intel(tmp_path):
+def test_market_builds_pooled_frames_with_intel(tmp_path, monkeypatch):
+    from mini_bot import vision
     from mini_bot.market import Market
+    monkeypatch.setattr(vision, "market_intel", lambda *a, **k: {})      # stay offline: live intel only
     base = trending(3000, seed=8)
     ex = FakeExchange(base)
     ex.now = int(base["ts"].iat[-1]) + H

@@ -159,3 +159,68 @@ the stop/target/time maths, the news scoring, the skill gate, and the full bot l
 
 Past results don't guarantee future ones. Never trade money you can't afford to lose, and check the
 crypto tax and legal rules where you live.
+
+---
+
+# Trend Portfolio — gold, forex, indices and crypto on MT5
+
+A second, separate strategy: **slow daily trend following** across many markets, traded through any
+**MetaTrader 5** broker. It is simpler than Mini Bot on purpose: no machine learning, classic textbook rules,
+fixed before testing — so there is nothing to over-fit.
+
+**Every day, after the daily candle closes:**
+1. **Trend score** per market (−1 … +1): how far it moved over ~1, 3, 6 and 12 months, in its own volatility.
+2. **Buy** when the score is ≥ 0.3 and price is above its 100-day average (**sell** = the mirror image).
+3. The **strongest trends** get the free slots: max 6 positions, max 2 per group (metals, fx, index, crypto…).
+4. **Equal risk**: every position loses the same 0.75% of the account if its stop is hit — gold and BTC weigh the same.
+5. **Exit**: a trailing stop 3 × ATR behind the best close (it sits **on the broker's server**), or when the trend fades.
+
+### Honest test results (so far)
+
+Tested here on 7 years of real daily data from Binance's archive (BTC, ETH, SOL, BNB, XRP, gold via the PAXG token,
+EUR, GBP, AUD), with costs and overnight swaps:
+
+| | Result |
+|---|---|
+| Per trade | **+0.07R**, profit factor 1.17, 293 trades, held ~24 days on average |
+| Per year | **+2.3%** at 0.75% risk per trade, worst fall 17%, Sharpe 0.34 |
+| Without overnight swaps | +3.9% a year, Sharpe 0.55 → **broker swap fees matter a lot** |
+| By period | 2020–22 +18%, **2023–24 −13%**, 2025–26 +13% |
+| By market | gold +0.31R, SOL +0.66R, BTC/ETH +0.2R; forex lost (EURUSD −0.26R) |
+| Robustness (27 variants of the main numbers) | **25 of 27 positive**, 0 to +6% a year |
+
+What this means: a **real but modest** edge that survives changing its settings, with losing years in between.
+Gold and crypto trends carried it; forex was weak. More markets (indices, silver, oil, JPY, CAD) and a longer history
+should be tested before trusting it — run the backtest below on **your broker's** data.
+
+### Step by step
+
+1. **Open a free MT5 demo account** with your broker and install the MetaTrader 5 terminal (Windows). Log in.
+2. Install the Python link (Windows only):
+   ```bash
+   python -m pip install MetaTrader5
+   ```
+3. Copy the example config and **fix the symbol names** to match your terminal's Market Watch
+   (e.g. `XAUUSD` may be `XAUUSDm` or `GOLD`). Fill `cost_pct` and `swap_pct_year` from the broker's contract specs.
+   ```bash
+   copy trend.example.json trend.json
+   ```
+4. **Backtest on your broker's own history** (keep the MT5 terminal open):
+   ```bash
+   python -m mini_bot.trend --config trend.json --source mt5 --years 15 --robustness
+   ```
+   Or with free Yahoo history (decades, no broker needed): `--source yahoo`.
+5. **Paper trade** (`"mode": "paper"`), then the **MT5 demo account** (`"mode": "demo"`) for at least 1–2 months:
+   ```bash
+   python -m mini_bot.trend_bot --config trend.json
+   ```
+   Keep it running (it checks every 15 minutes and acts once per new daily candle). It only touches its own trades.
+6. Only then `"mode": "live"` on a real account, with `--confirm-live`.
+
+Login: log in inside the MT5 terminal, or set `MT5_LOGIN`, `MT5_PASSWORD`, `MT5_SERVER` as environment variables.
+Never put them in a file.
+
+**Rules in India — check before using real money.** Indian residents may only trade forex pairs involving INR (and a
+few crosses) on Indian exchanges through SEBI-registered brokers. Sending money to overseas forex/CFD brokers for
+margin trading is restricted under FEMA, and the RBI keeps an "alert list" of unauthorised platforms. Gold and crypto
+have their own tax and legal rules. A demo account is fine; for a real one, confirm the broker is allowed for you.

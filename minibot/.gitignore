@@ -9,3 +9,8 @@ CLOSEALL
 __pycache__/
 .pytest_cache/
 cache/
+trend.json
+trend_state.json
+trend_state.json.tmp
+trend_trades.csv
+trend_bot.log

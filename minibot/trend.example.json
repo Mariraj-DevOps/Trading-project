@@ -1,0 +1,39 @@
+{
+  "_comment": "Copy to trend.json. Start with mode 'paper', then 'demo' (MT5 demo account), and only then 'live'. MT5 login goes in environment variables, never here.",
+
+  "mode": "paper",
+  "_data_source": "Where paper mode reads daily candles: mt5 (best: your broker's prices), yahoo, binance or csv. demo/live always use mt5.",
+  "data_source": "mt5",
+  "backtest_source": "mt5",
+  "paper_start_equity": 10000,
+  "poll_minutes": 15,
+  "max_drawdown_pct": 25,
+  "history_years": 3,
+  "mt5": {"terminal_path": ""},
+
+  "trend": {
+    "risk_pct": 0.75,
+    "max_positions": 6,
+    "max_per_group": 2,
+    "stop_atr": 3.0,
+    "entry": 0.3,
+    "allow_short": true
+  },
+
+  "_markets": "name = EXACT symbol in your MT5 Market Watch (brokers differ: XAUUSD, XAUUSDm, GOLD ...). yahoo/binance = the same market elsewhere, for backtests. Set cost_pct (spread+commission per side, % of price) and swap_pct_year from your broker's contract specs for honest results.",
+  "markets": [
+    {"name": "XAUUSD", "group": "metals", "yahoo": "GC=F",      "binance": "PAXG/USDT"},
+    {"name": "XAGUSD", "group": "metals", "yahoo": "SI=F"},
+    {"name": "EURUSD", "group": "fx",     "yahoo": "EURUSD=X",  "binance": "EUR/USDT"},
+    {"name": "GBPUSD", "group": "fx",     "yahoo": "GBPUSD=X",  "binance": "GBP/USDT"},
+    {"name": "USDJPY", "group": "fx",     "yahoo": "JPY=X"},
+    {"name": "AUDUSD", "group": "fx",     "yahoo": "AUDUSD=X",  "binance": "AUD/USDT"},
+    {"name": "USDCAD", "group": "fx",     "yahoo": "CAD=X"},
+    {"name": "US500",  "group": "index",  "yahoo": "^GSPC"},
+    {"name": "NAS100", "group": "index",  "yahoo": "^NDX"},
+    {"name": "GER40",  "group": "index",  "yahoo": "^GDAXI"},
+    {"name": "USOIL",  "group": "energy", "yahoo": "CL=F"},
+    {"name": "BTCUSD", "group": "crypto", "yahoo": "BTC-USD",   "binance": "BTC/USDT"},
+    {"name": "ETHUSD", "group": "crypto", "yahoo": "ETH-USD",   "binance": "ETH/USDT"}
+  ]
+}
