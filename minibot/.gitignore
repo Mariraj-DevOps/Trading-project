@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 cache/
 trend.json
+india.json
 trend_state.json
 trend_state.json.tmp
 trend_trades.csv

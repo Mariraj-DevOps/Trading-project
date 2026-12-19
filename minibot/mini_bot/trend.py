@@ -33,6 +33,9 @@ from .indicators import ema, rma, true_range
 GROUP_COSTS = {        # per-side cost (spread + commission) and yearly overnight swap, as % of position value
     "crypto": (0.10, 10.0), "metals": (0.03, 3.0), "fx": (0.01, 1.5), "index": (0.02, 4.0), "energy": (0.04, 4.0),
     "stock": (0.05, 4.0),
+    # Indian cash market (ETFs bought with your own money): brokerage, STT, stamp duty, exchange fees + spread;
+    # no overnight swap
+    "india_index": (0.10, 0.0), "india_sector": (0.12, 0.0), "india_metals": (0.10, 0.0), "india_global": (0.15, 0.0),
 }
 
 
@@ -48,7 +51,10 @@ class TrendSettings:
     max_positions: int = 6
     max_per_group: int = 2
     max_notional: float = 2.0                 # one position at most 2× the account (forex needs some leverage)
+    max_total_notional: float | None = None   # all positions together at most this × the account (1.0 = cash only)
     allow_short: bool = True
+    stop_on_close: bool = False               # True: a stop counts only if the DAILY CLOSE is beyond it (ignores bad ticks)
+    fill_at: str = "open"                     # orders fill at the next day's "open" or its "close"
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "TrendSettings":
@@ -68,6 +74,7 @@ class Market:
     cost_pct: float | None = None             # per side; default from GROUP_COSTS
     swap_pct_year: float | None = None
     sources: dict = field(default_factory=dict)   # other names: {"yahoo": "GC=F", "binance": "PAXG/USDT"}
+    lot: float | None = None                  # smallest tradable amount (ETFs: 1 unit); None = any fraction
 
     def __post_init__(self):
         c, s = GROUP_COSTS.get(self.group, (0.05, 4.0))
@@ -142,12 +149,19 @@ def should_exit(pos: dict, row) -> bool:
     return (pos["side"] == 1 and row["score"] < 0) or (pos["side"] == -1 and row["score"] > 0)
 
 
-def size(equity: float, price: float, atr: float, s: TrendSettings) -> float:
-    """Units so that hitting the initial stop loses risk_pct of the account (capped at max_notional × account)."""
+def size(equity: float, price: float, atr: float, s: TrendSettings, in_use: float = 0.0, lot: float | None = None) -> float:
+    """Units so that hitting the initial stop loses risk_pct of the account, capped at max_notional × account per
+    position and — for cash accounts — by what is left of max_total_notional × account (`in_use` = value of the open
+    positions). Rounded down to whole lots."""
     risk = s.stop_atr * atr
     if not (risk > 0 and price > 0):
         return 0.0
-    return min(equity * s.risk_pct / 100 / risk, equity * s.max_notional / price)
+    q = min(equity * s.risk_pct / 100 / risk, equity * s.max_notional / price)
+    if s.max_total_notional is not None:
+        q = min(q, max(0.0, s.max_total_notional * equity - in_use) / price)
+    if lot:
+        q = int(q / lot + 1e-9) * lot
+    return q
 
 
 # ------------------------------------------------------------------------------------------------ backtest
@@ -163,26 +177,26 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
     warm = {n: x.index[max(s.lookbacks) + 30] for n, x in sig.items()}
     cash, positions, trades, curve = start_equity, {}, [], []
     pending: list = []                      # (name, side) to open at the next open
-    pending_exit: set = set()
+    pending_exit: dict = {}                 # name -> reason, to close at the next fill
     last_close = {}
 
     def equity() -> float:
         return cash + sum(p["qty"] * p["side"] * (last_close[n] - p["entry"]) for n, p in positions.items())
 
-    for d in dates:
-        today = {n: x.loc[d] for n, x in sig.items() if d in x.index}
-        # 1) orders decided yesterday fill at today's open
-        for n in list(pending_exit):
+    def execute(d, today, col):
+        nonlocal cash
+        for n, why in list(pending_exit.items()):
             if n in positions and n in today:
-                cash += _close(positions.pop(n), n, float(today[n]["open"]), d, "trend_faded", markets, trades)
-                pending_exit.discard(n)
+                cash += _close(positions.pop(n), n, float(today[n][col]), d, why, markets, trades)
+                pending_exit.pop(n)
         for n, side in list(pending):
             if n not in today:
                 continue
             pending.remove((n, side))
             row, eq = today[n], equity()
-            px = float(row["open"])
-            qty = size(eq, px, float(row["atr"]), s)
+            px = float(row[col])
+            in_use = sum(p["qty"] * last_close.get(m, p["entry"]) for m, p in positions.items())
+            qty = size(eq, px * (1 + markets[n].cost_pct / 100), float(row["atr"]), s, in_use)
             if qty <= 0 or n in positions:
                 continue
             fee = qty * px * markets[n].cost_pct / 100
@@ -190,16 +204,25 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
             stop = px - side * s.stop_atr * float(row["atr"])
             positions[n] = {"side": side, "qty": qty, "entry": px, "stop": stop, "best": px, "risk": abs(px - stop),
                             "opened": d, "costs": fee}
-        # 2) stops during the day
-        for n in list(positions):
-            if n not in today:
-                continue
-            p, row = positions[n], today[n]
-            hit = (p["side"] == 1 and row["low"] <= p["stop"]) or (p["side"] == -1 and row["high"] >= p["stop"])
-            if hit:
-                fill = min(row["open"], p["stop"]) if p["side"] == 1 else max(row["open"], p["stop"])
-                cash += _close(positions.pop(n), n, float(fill), d, "stop", markets, trades)
-        # 3) end of day: swaps, marks, trailing stops, tomorrow's orders
+
+    for d in dates:
+        today = {n: x.loc[d] for n, x in sig.items() if d in x.index}
+        # 1) orders decided yesterday
+        if s.fill_at == "open":
+            execute(d, today, "open")
+        # 2) stops during the day (a gap through the stop fills at the open)
+        if not s.stop_on_close:
+            for n in list(positions):
+                if n not in today:
+                    continue
+                p, row = positions[n], today[n]
+                hit = (p["side"] == 1 and row["low"] <= p["stop"]) or (p["side"] == -1 and row["high"] >= p["stop"])
+                if hit:
+                    fill = min(row["open"], p["stop"]) if p["side"] == 1 else max(row["open"], p["stop"])
+                    cash += _close(positions.pop(n), n, float(fill), d, "stop", markets, trades)
+        if s.fill_at == "close":
+            execute(d, today, "close")
+        # 3) end of day: swaps, marks, stops judged on the close, trailing stops, tomorrow's orders
         for n, p in positions.items():
             if n in today:
                 gap_days = 1 if markets[n].group == "crypto" else (3 if d.weekday() == 4 else 1)   # fx/CFD: Fri x3
@@ -210,9 +233,13 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
             last_close[n] = float(row["close"])
         for n, p in positions.items():
             if n in today:
+                c = float(today[n]["close"])
+                if s.stop_on_close and ((p["side"] == 1 and c <= p["stop"]) or (p["side"] == -1 and c >= p["stop"])):
+                    pending_exit[n] = "stop"
+                    continue
                 p["stop"] = trail(p, today[n], s)
                 if should_exit(p, today[n]):
-                    pending_exit.add(n)
+                    pending_exit[n] = "trend_faded"
         live = {n: r for n, r in today.items() if d >= warm[n]}
         held = {n: p["side"] for n, p in positions.items()}
         for n, side, _ in plan(live, {**held, **{m: 0 for m, _ in pending}}, markets, s):

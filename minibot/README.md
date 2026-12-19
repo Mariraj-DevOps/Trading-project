@@ -234,3 +234,60 @@ Never put them in a file.
 few crosses) on Indian exchanges through SEBI-registered brokers. Sending money to overseas forex/CFD brokers for
 margin trading is restricted under FEMA, and the RBI keeps an "alert list" of unauthorised platforms. Gold and crypto
 have their own tax and legal rules. A demo account is fine; for a real one, confirm the broker is allowed for you.
+
+## Indian markets — NSE ETFs, alerts you act on yourself
+
+`india.example.json` runs the same Trend Portfolio on 15 NSE ETFs: Nifty 50, Nifty Next 50, Bank, PSU Bank, CPSE,
+Infra, Consumption, IT, Pharma, Auto, gold, silver, Nasdaq 100, Hang Seng and FANG+. It is built for a normal Indian
+demat account:
+
+- **Long only, no borrowing**: it never shorts and never buys more than the cash in the account; quantities are
+  whole units.
+- **Alerts mode**: the bot does not place orders. Once a day after the close it writes the orders to
+  `trend_orders.txt` (and to your phone, if set up): `BUY 12 NIFTYBEES in the next session …`,
+  `SELL 12 NIFTYBEES in the next session — it closed below its stop …`. You place them in Zerodha, Upstox or
+  any broker app. Why: SEBI's rules for retail algo trading need broker approval and a registered static IP for
+  API orders; a handful of trades a month doesn't need that.
+- **Stops are judged on the daily close**, not intraday. Free NSE ETF data has bad intraday ticks (lows more than 2%
+  away from the index on about 6% of days), and ETFs can print odd prices in thin moments. A wider GTT stop-loss
+  (shown in the alert) is an optional safety net against a real crash.
+
+### Honest test results (Yahoo daily data, 2009–2026, ₹ costs 0.10–0.15% a trade)
+
+| Setting | Yearly | Worst fall | Sharpe | Trades | Avg R |
+|---|---|---|---|---|---|
+| Stops on intraday lows (as for MT5) | 0.8% | 32.5% | 0.20 | — | — |
+| **Stops on the daily close, trade next session** (shipped) | **6.3%** | **10.1%** | **1.23** | 350 | +0.45 |
+| Same, filled at the next open | 7.1% | 9.4% | 1.36 | 355 | +0.49 |
+
+- All 27 robustness variants are positive (3.6–7.8% a year). Losing years: 2013 (−5.9%) and 2015 (−3.3%);
+  2023–2025 were +20–24%.
+- Weak markets: Hang Seng and IT ETFs lost a little; everything else was positive.
+- **Be careful with these numbers.** Close-based stops were chosen *after* seeing the bad intraday data, so part of
+  the gap may be hindsight. On the 13 global MT5 markets, close-based stops were *worse* (5.7% → 4.9% a year), so
+  this is a data fix for Indian ETFs, not a better rule in general.
+- It **earns less than simply holding** the ETFs (equal-weight buy and hold ≈ 11% a year over the same period),
+  because it sits in cash much of the time. What it buys is a far smaller worst fall (≈10% vs 35–60% for Nifty in
+  2008/2020). Holding Nifty long term is a perfectly good choice; this is for people who want to stay out of big
+  falls.
+- Yahoo data is free and imperfect (the bot cleans zero prices and one-day spikes). Check a few alerts against your
+  broker's chart before trusting it with money.
+
+### Step by step
+
+```bash
+copy india.example.json india.json
+```
+```bash
+python -m mini_bot.trend --config india.json --years 20 --robustness
+```
+```bash
+python -m mini_bot.trend_bot --config india.json
+```
+Run the bot once a day after 3:30 pm IST (or leave it running). Place the orders it lists in the next session, and
+tell it nothing — it tracks its own paper copy of the account. See what it thinks you hold at any time:
+```bash
+python -m mini_bot.trend_bot --config india.json --status
+```
+Set `paper_start_equity` to the money you actually set aside. Tax: short-term (under 1 year) and long-term capital
+gains on ETFs are taxed differently, and gold/silver ETFs have their own rules; frequent switching costs tax.

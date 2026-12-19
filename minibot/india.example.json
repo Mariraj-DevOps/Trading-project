@@ -1,0 +1,45 @@
+{
+  "_comment": "Trend Portfolio on Indian ETFs (NSE). Copy to india.json. Mode 'alerts' sends you the orders to place in your own broker app (Zerodha, Upstox, Groww, any broker) — buys at the next open and GTT stop-losses. Buys only (no overnight shorts in the Indian cash market), cash only (no leverage).",
+
+  "mode": "alerts",
+  "currency": "₹",
+  "data_source": "yahoo",
+  "backtest_source": "yahoo",
+  "paper_start_equity": 100000,
+  "poll_minutes": 30,
+  "max_drawdown_pct": 25,
+  "history_years": 3,
+
+  "trend": {
+    "risk_pct": 0.75,
+    "max_positions": 6,
+    "max_per_group": 2,
+    "stop_atr": 3.0,
+    "entry": 0.3,
+    "allow_short": false,
+    "max_notional": 1.0,
+    "max_total_notional": 1.0,
+    "_stop_on_close": "Free Indian ETF data has bad intraday ticks (lows 2%+ off on ~6% of days): judge stops on the daily close and trade in the next session.",
+    "stop_on_close": true,
+    "fill_at": "close"
+  },
+
+  "_markets": "name = the NSE symbol you type in your broker app. lot 1 = whole units. cost_pct (per side) covers brokerage, STT, stamp duty, exchange fees and the spread.",
+  "markets": [
+    {"name": "NIFTYBEES",  "group": "india_index",  "lot": 1, "yahoo": "NIFTYBEES.NS"},
+    {"name": "JUNIORBEES", "group": "india_index",  "lot": 1, "yahoo": "JUNIORBEES.NS"},
+    {"name": "BANKBEES",   "group": "india_index",  "lot": 1, "yahoo": "BANKBEES.NS"},
+    {"name": "PSUBNKBEES", "group": "india_sector", "lot": 1, "yahoo": "PSUBNKBEES.NS"},
+    {"name": "CPSEETF",    "group": "india_sector", "lot": 1, "yahoo": "CPSEETF.NS"},
+    {"name": "INFRABEES",  "group": "india_sector", "lot": 1, "yahoo": "INFRABEES.NS"},
+    {"name": "CONSUMBEES", "group": "india_sector", "lot": 1, "yahoo": "CONSUMBEES.NS"},
+    {"name": "ITBEES",     "group": "india_sector", "lot": 1, "yahoo": "ITBEES.NS"},
+    {"name": "PHARMABEES", "group": "india_sector", "lot": 1, "yahoo": "PHARMABEES.NS"},
+    {"name": "AUTOBEES",   "group": "india_sector", "lot": 1, "yahoo": "AUTOBEES.NS"},
+    {"name": "GOLDBEES",   "group": "india_metals", "lot": 1, "yahoo": "GOLDBEES.NS"},
+    {"name": "SILVERBEES", "group": "india_metals", "lot": 1, "yahoo": "SILVERBEES.NS"},
+    {"name": "MON100",     "group": "india_global", "lot": 1, "yahoo": "MON100.NS"},
+    {"name": "HNGSNGBEES", "group": "india_global", "lot": 1, "yahoo": "HNGSNGBEES.NS"},
+    {"name": "MAFANG",     "group": "india_global", "lot": 1, "yahoo": "MAFANG.NS"}
+  ]
+}

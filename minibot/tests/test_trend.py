@@ -209,3 +209,35 @@ def test_csv_source(tmp_path):
     out.to_csv(tmp_path / "XAUUSD.csv", index=False)
     got = sources.load_daily("csv", {"XAUUSD": Market("XAUUSD", "metals")}, 1, {"csv_folder": str(tmp_path)})
     assert len(got["XAUUSD"]) == 30 and got["XAUUSD"]["ts"].iat[0] == T0
+
+
+def test_close_based_stops_ignore_bad_intraday_ticks():
+    df = daily(1200, seed=70, regimes=True)
+    spiky = df.copy()
+    spiky.loc[::17, "low"] = spiky.loc[::17, "close"] * 0.85          # fake 15% wicks every 17 days
+    m = {"X": Market("X", "fx", 0.01, 0.0)}
+    intraday = backtest({"X": spiky}, m, TrendSettings())
+    on_close = backtest({"X": spiky}, m, TrendSettings(stop_on_close=True))
+    assert intraday["final_equity"] < on_close["final_equity"]       # fake wicks no longer stop us out
+    assert on_close["trades"] < intraday["trades"]
+
+
+def test_cash_account_never_exceeds_its_money(tmp_path):
+    frames = {f"T{i}": daily(1400, seed=80 + i, vol=0.004, regimes=True) for i in range(5)}   # calm → big sizes
+    c = TrendConfig(markets=[{"name": n, "group": f"g{n}", "lot": 1} for n in frames], mode="alerts",
+                    data_source="csv", currency="₹", trend={"max_total_notional": 1.0, "max_notional": 1.0,
+                                                           "allow_short": False, "stop_on_close": True, "max_per_group": 1})
+    view = {"upto": 400}
+    bot = TrendBot(c, str(tmp_path), loader=lambda: {n: f.iloc[: view["upto"]] for n, f in frames.items()})
+    worst = 0.0
+    for _ in range(900):
+        run_days(bot, view, 1, frames)
+        b = bot.broker
+        used = sum(p["lots"] * b.marks.get(n, p["price"]) for n, p in b.pos.items())
+        worst = max(worst, used / b.equity())
+        assert all(float(p["lots"]).is_integer() for p in b.pos.values())
+    assert 0.5 < worst <= 1.05                                          # fully used at times, never borrowed
+    text = (tmp_path / "trend_orders.txt").read_text(encoding="utf-8")
+    assert "BUY" in text and "₹" in text and "judged on the daily close" in text
+    assert "SELL" in text
+    assert "Open positions" in bot.status() or "No open positions" in bot.status()

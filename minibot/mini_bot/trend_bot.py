@@ -5,6 +5,8 @@
 
 Modes
   paper  fake money, real prices from data_source (mt5, yahoo, binance or csv); stops checked on daily candles
+  alerts like paper, but every action is sent to you as an ORDER TO PLACE in your own broker app (Zerodha, Upstox,
+         any broker): buy/sell at the next open, and a GTT stop-loss to set or move. You stay in control; no API needed
   demo   your MT5 DEMO account: real orders, fake money (start here)
   live   your MT5 real account (needs --confirm-live)
 
@@ -35,7 +37,8 @@ DAY = 86_400_000
 
 @dataclass
 class TrendConfig:
-    mode: str = "paper"                       # paper | demo | live
+    mode: str = "paper"                       # paper | alerts | demo | live
+    currency: str = ""                        # shown in messages, e.g. "₹"
     data_source: str = "mt5"                  # where daily candles come from (demo/live: always mt5)
     backtest_source: str = "yahoo"
     markets: list = field(default_factory=list)
@@ -52,13 +55,15 @@ class TrendConfig:
         with open(path) as fh:
             raw = json.load(fh)
         c = cls(**{k: v for k, v in raw.items() if not k.startswith("_")})
-        if c.mode not in ("paper", "demo", "live"):
-            raise ValueError("mode must be paper, demo or live")
-        if c.mode != "paper":
+        if c.mode not in ("paper", "alerts", "demo", "live"):
+            raise ValueError("mode must be paper, alerts, demo or live")
+        if c.mode in ("demo", "live"):
             c.data_source = "mt5"
         if not c.markets:
             raise ValueError("no markets in config")
         s = TrendSettings.from_dict(c.trend)
+        if s.stop_on_close and c.mode in ("demo", "live"):
+            raise ValueError("stop_on_close is for paper/alerts mode; on MT5 the stop sits on the broker's server")
         if not 0 < s.risk_pct <= 3:
             raise ValueError("trend.risk_pct must be between 0 and 3")
         return c
@@ -73,10 +78,17 @@ class PaperTrend:
     def equity(self) -> float:
         return self.cash + sum(p["side"] * p["lots"] * (self.marks.get(s, p["price"]) - p["price"]) for s, p in self.pos.items())
 
-    def lots_for(self, symbol, risk_money, stop_distance, side, price=None, max_notional=2.0):
+    def lots_for(self, symbol, risk_money, stop_distance, side, price=None, s: TrendSettings | None = None):
         if stop_distance <= 0 or not price:
             return 0.0
-        return min(risk_money / stop_distance, self.equity() * max_notional / price)
+        s = s or TrendSettings()
+        eq = self.equity()
+        q = min(risk_money / stop_distance, eq * s.max_notional / price)
+        if s.max_total_notional is not None:
+            in_use = sum(p["lots"] * self.marks.get(n, p["price"]) for n, p in self.pos.items())
+            q = min(q, max(0.0, s.max_total_notional * eq - in_use) / (price * (1 + self.markets[symbol].cost_pct / 100)))
+        lot = self.markets[symbol].lot
+        return int(q / lot + 1e-9) * lot if lot else q
 
     def open(self, symbol, side, lots, stop, price=None, comment=""):
         cost = self.markets[symbol].cost_pct / 100
@@ -115,7 +127,9 @@ class TrendBot:
         self.cfg, self.folder = cfg, folder
         self.s = TrendSettings.from_dict(cfg.trend)
         self.markets = {m["name"]: Market.from_dict(m) for m in cfg.markets}
-        self.paper = cfg.mode == "paper"
+        self.paper = cfg.mode in ("paper", "alerts")        # alerts: our own bookkeeping, you place the orders
+        self.alerts = cfg.mode == "alerts"
+        self.orders_path = os.path.join(folder, "trend_orders.txt")
         self.broker = broker or (PaperTrend(cfg.paper_start_equity, self.markets) if self.paper
                                  else __import__("mini_bot.mt5", fromlist=["MT5Broker"]).MT5Broker(cfg.mt5))
         self.loader = loader or (lambda: sources.load_daily(cfg.data_source, self.markets, cfg.history_years,
@@ -167,6 +181,9 @@ class TrendBot:
         data = self.loader()
         if os.path.exists(os.path.join(self.folder, "CLOSEALL")):
             for name in list(P):
+                if self.alerts:
+                    self._order(f"CLOSE {name}: {'sell' if P[name]['side'] == 1 else 'buy back'} {P[name]['lots']:g} "
+                                f"and delete its GTT stop-loss.")
                 last = data.get(name)
                 px = float(last["close"].iat[-1]) if last is not None and len(last) else P[name]["entry"]
                 self._close(name, px, "manual_closeall")
@@ -209,9 +226,22 @@ class TrendBot:
         if self.paper:
             gap = 1 if self.markets[name].group == "crypto" else 7 / 5
             self.broker.swap(name, float(row["close"]), gap)
-            hit = (side == 1 and row["low"] <= pos["stop"]) or (side == -1 and row["high"] >= pos["stop"])
+            if self.s.stop_on_close:
+                c = float(row["close"])
+                if (side == 1 and c <= pos["stop"]) or (side == -1 and c >= pos["stop"]):
+                    if self.alerts:
+                        self._order(f"{'SELL' if side == 1 else 'BUY back'} {pos['lots']:g} {name} in the next session — "
+                                    f"it closed at {self._px(c)}, beyond its stop {self._px(pos['stop'])}.")
+                    self._close(name, c, "stop")
+                    return
+                hit = False
+            else:
+                hit = (side == 1 and row["low"] <= pos["stop"]) or (side == -1 and row["high"] >= pos["stop"])
             if hit:
                 fill = min(row["open"], pos["stop"]) if side == 1 else max(row["open"], pos["stop"])
+                if self.alerts:
+                    self._order(f"CHECK {name}: the price went through your stop {self._px(pos['stop'])} — your GTT "
+                                f"stop-loss should have {'sold' if side == 1 else 'bought back'} {pos['lots']:g}. Make sure it filled.")
                 self._close(name, float(fill), "stop")
                 return
         elif self.broker.position(name, pos.get("ticket")) is None:             # the broker's stop filled
@@ -220,10 +250,18 @@ class TrendBot:
             P.pop(name)
             return
         if should_exit(pos, row):
+            if self.alerts:
+                self._order(f"{'SELL' if side == 1 else 'BUY back'} {pos['lots']:g} {name} at the next open — the trend has "
+                            f"faded. Then delete its GTT stop-loss.")
             self._close(name, float(row["close"]), "trend_faded")
             return
         old = pos["stop"]
         pos["stop"] = float(trail(pos, row, self.s))
+        if pos["stop"] != old and self.alerts and not self.s.stop_on_close:
+            self._order(f"MOVE the GTT stop-loss of {name} ({pos['lots']:g}) up to trigger {self._px(pos['stop'])} "
+                        f"(was {self._px(old)}).")
+        elif pos["stop"] != old and self.alerts:
+            log.info("%s: stop now %s (judged on the daily close)", name, self._px(pos["stop"]))
         if pos["stop"] != old:
             try:
                 self.broker.move_stop(name, pos.get("ticket"), pos["stop"])
@@ -237,7 +275,7 @@ class TrendBot:
         stop = price - side * dist
         risk_money = self.broker.equity() * self.s.risk_pct / 100
         if self.paper:
-            lots = self.broker.lots_for(name, risk_money, dist, side, price, self.s.max_notional)
+            lots = self.broker.lots_for(name, risk_money, dist, side, price, self.s)
         else:
             lots = self.broker.lots_for(name, risk_money, dist, side)
         if lots <= 0:
@@ -253,8 +291,52 @@ class TrendBot:
                 stop = price - side * dist
         self.state["positions"][name] = {"side": side, "lots": fill["lots"], "entry": px, "stop": stop, "best": px,
                                          "risk": dist, "ticket": fill["ticket"], "opened": str(datetime.now(timezone.utc).date())}
-        self.notify.send(f"{'BUY' if side == 1 else 'SELL'} {name} {fill['lots']:g} @ {px:.6g} · stop {stop:.6g} "
-                         f"({self.s.stop_atr:g} ATR, trails) · trend score {score:+.2f}")
+        if self.alerts and self.s.stop_on_close:
+            self._order(f"{'BUY' if side == 1 else 'SELL'} {fill['lots']:g} {name} in the next session (≈ "
+                        f"{self.cfg.currency}{fill['lots'] * price:,.0f}). Stop {self._px(stop)} is judged on the daily "
+                        f"close — the bot tells you when to sell. Optional safety net: a GTT stop-loss at "
+                        f"{self._px(stop - side * 0.05 * price)}. Trend score {score:+.2f}.")
+        elif self.alerts:
+            self._order(f"{'BUY' if side == 1 else 'SELL'} {fill['lots']:g} {name} at the next open (≈ "
+                        f"{self.cfg.currency}{fill['lots'] * price:,.0f}). Then set a GTT stop-loss: "
+                        f"{'SELL' if side == 1 else 'BUY'} {fill['lots']:g} at trigger {self._px(stop)}. Trend score {score:+.2f}.")
+        else:
+            self.notify.send(f"{'BUY' if side == 1 else 'SELL'} {name} {fill['lots']:g} @ {px:.6g} · stop {stop:.6g} "
+                             f"({self.s.stop_atr:g} ATR, trails) · trend score {score:+.2f}")
+
+    def _px(self, v: float) -> str:
+        return f"{self.cfg.currency}{v:,.2f}"
+
+    def _order(self, text: str) -> None:
+        """alerts mode: an order for YOU to place, saved to trend_orders.txt and sent to Telegram."""
+        line = f"{datetime.now(timezone.utc).date()}  {text}"
+        with open(self.orders_path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        self.notify.send("ORDER · " + text)
+        log.info("ORDER · %s", text)
+
+    def status(self) -> str:
+        """Positions, stops and every market's trend score right now."""
+        data = self.loader()
+        lines = [f"Trend Portfolio · {self.cfg.mode} · equity {self.cfg.currency}{self.broker.equity():,.2f}"
+                 + ("  · HALTED (drawdown limit)" if self.state["halted"] else "")]
+        P = self.state["positions"]
+        lines.append(f"\nOpen positions ({len(P)}):" if P else "\nNo open positions.")
+        for n, p in P.items():
+            last = float(data[n]["close"].iat[-1]) if n in data and len(data[n]) else p["entry"]
+            r = p["side"] * (last - p["entry"]) / p["risk"] if p["risk"] else 0
+            lines.append(f"  {n:14s} {'buy ' if p['side'] == 1 else 'sell'} {p['lots']:g} @ {self._px(p['entry'])}  "
+                         f"now {self._px(last)} ({r:+.2f}R)  stop {self._px(p['stop'])}  since {p['opened']}")
+        lines.append("\nTrend scores (buy ≥ +{0:.2f} and above the 100-day average):".format(self.s.entry))
+        rows = []
+        for n, df in data.items():
+            if n in self.markets and len(df) > max(self.s.lookbacks) + 30:
+                x = signals(df, self.s).iloc[-1]
+                rows.append((float(x["score"]), n, bool(x["long_ok"]), bool(x["short_ok"])))
+        for sc, n, lo, sh in sorted(rows, reverse=True):
+            tag = "BUY zone" if lo else ("SELL zone" if sh and self.s.allow_short else "")
+            lines.append(f"  {n:14s} {sc:+.2f}  {tag}")
+        return "\n".join(lines)
 
     def _close(self, name: str, price: float, why: str) -> None:
         pos = self.state["positions"].pop(name)
@@ -277,11 +359,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Trend Portfolio bot")
     ap.add_argument("--config", default="trend.json")
     ap.add_argument("--confirm-live", action="store_true", help="required when mode is live")
+    ap.add_argument("--status", action="store_true", help="show positions, stops and trend scores, then exit")
     a = ap.parse_args()
     folder = os.path.dirname(os.path.abspath(a.config))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         handlers=[logging.StreamHandler(), logging.FileHandler(os.path.join(folder, "trend_bot.log"))])
     cfg = TrendConfig.load(a.config)
+    if a.status:
+        print(TrendBot(cfg, folder).status())
+        return
     if cfg.mode == "live" and not a.confirm_live:
         raise SystemExit("mode is 'live' (real money). Re-run with --confirm-live if you really mean it.")
     TrendBot(cfg, folder).run_forever()
