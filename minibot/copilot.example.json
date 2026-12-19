@@ -36,6 +36,8 @@
   }
  },
  "_brokers": "Where each market's orders go: angel (Angel One, NSE), delta (Delta Exchange India, crypto futures, buy and sell), binance (spot, buy only), manual (INDmoney, Groww, MT5 or any app: you place the shown order). All start in practice mode (\"live\": false): the Copilot shows the exact orders and sends nothing. For real orders set \"live\": true and set the API keys as environment variables (see the README). Per market: \"broker\", and optionally \"broker_symbol\" (e.g. NIFTYBEES-EQ, BTCUSD).",
+ "phone": false,
+ "_phone": "true: phones on your Wi-Fi that you pair (press On your phone and scan the code) can open the Copilot. Real orders are still sent only from the computer.",
  "history_days": {
   "15m": 1100,
   "1h": 2200,

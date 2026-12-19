@@ -5,11 +5,16 @@
 
 In practice mode it never sends orders: it shows them, and records the trade when you say you placed it. A broker
 set to "live" in the config sends orders only after you confirm on screen. Your journal is copilot_journal.json in
-the folder. Listens on this computer only (127.0.0.1) unless you pass --host.
+the folder. Listens on this computer only, unless "phone": true in the config (or --phone): then phones on your
+Wi-Fi that you paired by scanning the code on the computer can open it too. Real orders are sent only from the
+computer.
 """
 from __future__ import annotations
 
 import argparse
+import hmac
+import ipaddress
+import secrets
 import json
 import logging
 import os
@@ -57,9 +62,51 @@ self.addEventListener("fetch", e => {
 """
 
 
+LOCAL = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+COOKIE = "copilot_phone"
+
+
+def lan_ip() -> str | None:
+    """This computer's address on your Wi-Fi (no packet is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.168.0.1", 9))
+            ip = s.getsockname()[0]
+        return None if ip.startswith("127.") else ip
+    except OSError:
+        return None
+
+
+class Phone:
+    """Pairing for phones on your Wi-Fi: one secret, given to a phone once (by QR code) and kept as a cookie."""
+
+    def __init__(self, folder: str, enabled: bool = False, port: int = 8770):
+        self.enabled, self.port = enabled, port
+        self.path = os.path.join(folder, "copilot_phone.json")
+        self.token = json.load(open(self.path)).get("token") if os.path.exists(self.path) else None
+        if not self.token:
+            self.reset()
+
+    def reset(self) -> None:
+        """A new secret: every paired phone has to scan again."""
+        self.token = secrets.token_urlsafe(24)
+        with open(self.path, "w") as fh:
+            json.dump({"token": self.token}, fh)
+
+    def ok(self, value: str | None) -> bool:
+        return bool(value) and hmac.compare_digest(value, self.token)
+
+    def info(self) -> dict:
+        ip = lan_ip() if self.enabled else None
+        return {"enabled": self.enabled, "ip": ip,
+                "url": f"http://{ip}:{self.port}/pair?code={self.token}" if ip else None}
+
+
 class App:
-    def __init__(self, desk: Desk, refresh_minutes: float = 5.0, notifier: Notifier | None = None):
+    def __init__(self, desk: Desk, refresh_minutes: float = 5.0, notifier: Notifier | None = None,
+                 phone: Phone | None = None):
         self.desk, self.every = desk, refresh_minutes * 60
+        self.phone = phone or Phone(desk.folder)
         self.notify = notifier or Notifier()
         self.alerts_path = os.path.join(desk.folder, "copilot_alerts.json")
         self.alerted = set(json.load(open(self.alerts_path))) if os.path.exists(self.alerts_path) else set()
@@ -107,7 +154,7 @@ class App:
             with open(self.alerts_path, "w") as fh:
                 json.dump(sorted(self.alerted)[-2000:], fh)
 
-    def state(self) -> dict:
+    def state(self, remote: bool = False) -> dict:
         if self.desk.updated is None:
             return {"ready": False, "loading": self.loading, "error": self.error}
         with self.lock:
@@ -115,18 +162,29 @@ class App:
         b.update(ready=True, loading=self.loading, error=self.error, coach=self.desk.coach(),
                  journal=self.desk.journal()[-200:],
                  markets=sorted({(m, tf) for m, tf in self.desk.feats}),
-                 brokers={k: {"title": v.title, "live": v.live, "sends": v.sends_orders} for k, v in self.desk.brokers.items()})
+                 brokers={k: {"title": v.title, "live": v.live and not remote, "sends": v.sends_orders,
+                              "computer_only": v.live and remote} for k, v in self.desk.brokers.items()},
+                 viewer="phone" if remote else "computer", phone_on=self.phone.enabled)
         return b
 
-    def action(self, route: str, d: dict) -> dict:
+    def action(self, route: str, d: dict, remote: bool = False) -> dict:
         with self.lock:
             if route == "/api/open":
                 return {"trade": self.desk.open_trade(d)}
             if route == "/api/preview":
                 t = self.desk.order_ticket(d)
-                return self.desk.broker_for(d["market"]).preview(t)
+                pv = self.desk.broker_for(d["market"]).preview(t)
+                if remote and pv["live"]:
+                    pv.update(live=False, computer_only=True)
+                return pv
             if route == "/api/place":
-                return self.place(d)
+                return self.place(d, remote)
+            if route in ("/api/close", "/api/stop") and remote:
+                tr = self.find_open(d["id"])
+                b = self.desk.brokers.get(tr.get("broker") or "manual")
+                if b and b.live and tr.get("broker_ids"):
+                    raise ValueError(f"This trade has real orders at {b.title}. Change them from the computer, "
+                                     f"or in the {b.title} app (then record it here from the computer).")
             if route == "/api/close":
                 tr = self.find_open(d["id"])
                 b = self.desk.brokers.get(tr.get("broker") or "manual", self.desk.brokers["manual"])
@@ -151,14 +209,22 @@ class App:
                 return t
         raise ValueError("no such open trade")
 
-    def place(self, d: dict) -> dict:
-        """Send a confirmed trade to its broker (live) or show the practice orders, then record it in the journal."""
+    def place(self, d: dict, remote: bool = False) -> dict:
+        """Send a confirmed trade to its broker (live) or show the practice orders, then record it in the journal.
+        From a phone nothing is ever sent: the phone shows the orders and records the trade you placed yourself."""
         b = self.desk.broker_for(d["market"])
         t = self.desk.order_ticket(d)
-        if b.live and d.get("confirm") is not True:
+        send = b.live and not remote
+        if send and d.get("confirm") is not True:
             raise ValueError("confirmation missing: real orders need your confirmation on screen")
-        if not b.live and not d.get("record"):
+        if not send and not d.get("record"):
             return b.preview(t)
+        if not send:
+            pv = b.preview(t)
+            if pv["problem"]:
+                raise ValueError(pv["problem"])
+            rec = {**d, "broker": b.key, "broker_ids": {}, "broker_symbol": t.get("broker_symbol")}
+            return {"placed": {**pv, "sent": False}, "trade": self.desk.open_trade(rec)}
         res = b.place(t)
         if res.get("sent") and not res.get("ok"):
             return {"placed": res, "trade": None}           # nothing recorded: check the broker and fix by hand
@@ -170,25 +236,82 @@ class App:
         return {"placed": res, "trade": self.desk.open_trade(rec)}
 
 
+PAIR_PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Trade Copilot</title>
+<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#F5F6F3;color:#1E2B3A}
+header{background:#7B1F24;color:#F6EFE6;padding:22px 20px;border-bottom:3px solid #B8912F}
+h1{margin:0;font:600 22px Georgia,serif}main{padding:20px;max-width:520px}</style></head>
+<body><header><h1>Trade Copilot</h1></header><main><h2>Pair this phone first</h2>
+<p>On your computer, open the Copilot and press <b>On your phone</b>. Scan the code it shows with this phone's camera.</p>
+<p>Only phones you pair can see your trades.</p></main></body></html>"""
+
+
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
-        def _send(self, code: int, body, kind: str = "application/json") -> None:
+        def _send(self, code: int, body, kind: str = "application/json", headers: dict | None = None) -> None:
             if not isinstance(body, bytes):
                 body = json.dumps(body, default=float).encode()
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
+        def _remote(self) -> bool:
+            return self.client_address[0] not in LOCAL
+
+        def _cookie(self) -> str | None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == COOKIE:
+                    return v
+            return None
+
+        def _gate(self, route: str) -> bool:
+            """True when the request may go on. The computer always may; a phone only once paired."""
+            host = (self.headers.get("Host") or "").strip()
+            host = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                if host != "localhost":                             # a web page that renamed itself to reach us
+                    self._send(403, {"error": "unknown host"})
+                    return False
+            if not self._remote():
+                return True
+            if not app.phone.enabled:
+                self._send(403, {"error": "phone access is off"})
+                return False
+            if app.phone.ok(self._cookie()) or route == "/manifest.webmanifest" or route.startswith("/static/icon"):
+                return True
+            if route == "/pair":
+                code = dict(urllib.parse.parse_qsl(self.path.partition("?")[2])).get("code")
+                if app.phone.ok(code):
+                    self._send(303, b"", "text/plain", {"Location": "/", "Set-Cookie":
+                               f"{COOKIE}={code}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"})
+                    return False
+            if route.startswith("/api/"):
+                self._send(401, {"error": "pair this phone first"})
+            else:
+                self._send(401, PAIR_PAGE.encode(), "text/html; charset=utf-8")
+            return False
+
         def do_GET(self):  # noqa: N802
             route = self.path.split("?")[0]
-            if route in ("/", "/index.html"):
+            if not self._gate(route):
+                return
+            if route == "/pair":
+                self._send(303, b"", "text/plain", {"Location": "/"})
+            elif route == "/api/phone":
+                self._send(403, {"error": "only on the computer"}) if self._remote() else self._send(200, app.phone.info())
+            elif route in ("/", "/index.html"):
                 with open(PAGE, "rb") as fh:
                     self._send(200, fh.read(), "text/html; charset=utf-8")
             elif route == "/api/state":
-                self._send(200, app.state())
+                self._send(200, app.state(self._remote()))
             elif route == "/api/candles":
                 q = dict(urllib.parse.parse_qsl(self.path.partition("?")[2]))
                 try:
@@ -214,12 +337,20 @@ def make_handler(app: App):
                 self._send(404, {"error": "not found"})
 
         def do_POST(self):  # noqa: N802
+            route = self.path.split("?")[0]
+            if not self._gate(route):
+                return
             if self.headers.get("Origin") not in (None, f"http://{self.headers.get('Host')}"):
                 return self._send(403, {"error": "other websites may not write to your journal"})
+            if route == "/api/phone/reset":
+                if self._remote():
+                    return self._send(403, {"error": "only on the computer"})
+                app.phone.reset()
+                return self._send(200, app.phone.info())
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 d = json.loads(self.rfile.read(n) or b"{}")
-                self._send(200, app.action(self.path.split("?")[0], d))
+                self._send(200, app.action(route, d, self._remote()))
             except KeyError as e:
                 self._send(404 if str(e).strip("'").startswith("/") else 400, {"error": f"missing {e}"})
             except (ValueError, StopIteration) as e:
@@ -271,15 +402,22 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--refresh", type=float, default=5.0, help="minutes between price updates")
     ap.add_argument("--open", action="store_true", help="open it in a browser tab")
     ap.add_argument("--app", action="store_true", help="open it as its own app window (Edge or Chrome)")
+    ap.add_argument("--phone", action="store_true", help='let paired phones on your Wi-Fi open it (same as "phone": true)')
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     url = f"http://localhost:{a.port}"
     if (a.app or a.open) and already_running(a.port):
         print(f"Trade Copilot is already running: opening {url}")
         return open_window(url, a.app)
-    app = App(Desk(CopilotConfig.load(a.config), a.folder), a.refresh)
+    cfg = CopilotConfig.load(a.config)
+    phone_on = a.phone or cfg.phone
+    app = App(Desk(cfg, a.folder), a.refresh, phone=Phone(a.folder, phone_on, a.port))
     threading.Thread(target=app.loop, daemon=True).start()
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(app))
+    srv = ThreadingHTTPServer(("0.0.0.0" if phone_on and a.host == "127.0.0.1" else a.host, a.port), make_handler(app))
+    if phone_on:
+        ip = lan_ip()
+        print(f"Phone access is on{' at http://' + ip + ':' + str(a.port) if ip else ' (no Wi-Fi address found)'}: "
+              "press 'On your phone' in the Copilot and scan the code. If Windows asks, allow Private networks only.")
     print(f"Trade Copilot: {url}   (first load downloads history and can take a few minutes)")
     print("Keep this window open while you use it; close it (or Ctrl+C) to stop the Copilot and its alerts.")
     if a.app or a.open:

@@ -25,3 +25,4 @@ copilot_alerts.json
 build/
 dist/
 *.spec
+copilot_phone.json

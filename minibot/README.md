@@ -393,8 +393,23 @@ while it runs just brings up the window. To see the research table yourself:
 python -m mini_bot.copilot research --config copilot.json
 ```
 
-**On your phone:** the Copilot runs on your computer, so the phone gets its Telegram alerts (below) rather than the
-window. Your broker's own phone app is where you'd act on them.
+### On your phone
+
+The Copilot keeps running on your computer; your phone opens it over your home Wi-Fi.
+
+1. In `copilot.json` set `"phone": true` and start the Copilot again (or add `--phone` to the command). If Windows
+   asks whether it may use the network, allow **Private networks** only, never Public.
+2. On the computer press **On your phone**. A QR code appears.
+3. On the phone (same Wi-Fi), scan it with the camera and open the link. Then add it to the home screen
+   (iPhone: Share → Add to Home Screen; Android Chrome: ⋮ → Add to Home screen), so it opens with the Copilot icon.
+
+What the phone can do: see the board, the charts, your open trades and the coach; record a trade you placed in
+your broker's phone app; record closes and stop moves for trades without broker orders. What it can't: send real
+orders, or change trades that have real orders at a broker. Those stay on the computer, on purpose: the phone talks
+to the computer over plain Wi-Fi, and only the computer has your API keys.
+
+Only phones that scanned the code get in; others see "Pair this phone first". **Unpair all phones** in the same
+window makes a new code. Away from home, the phone can't reach it: you'll still get the Telegram alerts (below).
 
 ### Charts, your broker, phone alerts
 

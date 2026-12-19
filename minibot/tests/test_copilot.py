@@ -222,3 +222,69 @@ def test_installs_as_an_app(tmp_path):
         srv.shutdown()
         srv.server_close()
     assert not already_running(port)
+
+
+def test_phone_pairing_and_computer_only_orders(tmp_path):
+    import http.client
+    from mini_bot.brokers import AngelOne
+    from mini_bot.copilot_app import App, Phone, lan_ip, make_handler
+    ip = lan_ip()
+    if not ip:
+        pytest.skip("no network address to act as a phone")
+    d = make_desk(tmp_path)
+    d.specs["UPX"].update(broker="angel", broker_symbol="UPX-EQ", broker_token="1")
+    sent = []
+
+    class Fake:
+        def placeOrderFullResponse(self, o): sent.append(o); return {"status": True, "data": {"orderid": "X"}}
+        def gttCreateRule(self, g): sent.append(g); return 5
+    d.brokers["angel"] = AngelOne({"live": True}, client=Fake())
+    phone = Phone(str(tmp_path), enabled=True)
+    app = App(d, phone=phone)
+    srv = ThreadingHTTPServer(("0.0.0.0", 0), make_handler(app))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    def call(method, path, host=ip, body=None, cookie=None, headers=None):
+        c = http.client.HTTPConnection(host, port, timeout=10)      # the phone: comes from the Wi-Fi address
+        h = {"Content-Type": "application/json", **(headers or {})}
+        if cookie:
+            h["Cookie"] = cookie
+        c.request(method, path, json.dumps(body).encode() if body is not None else None, h)
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read()
+
+    try:
+        assert call("GET", "/")[0] == 401 and b"Pair this phone" in call("GET", "/")[2]
+        assert call("GET", "/api/state")[0] == 401
+        assert call("GET", "/pair?code=wrong")[0] == 401
+        st, h, _ = call("GET", "/pair?code=" + phone.token)
+        assert st == 303 and "HttpOnly" in h["Set-Cookie"]
+        cookie = h["Set-Cookie"].split(";")[0]
+        st, _, body = call("GET", "/api/state", cookie=cookie)
+        s = json.loads(body)
+        assert st == 200 and s["viewer"] == "phone" and s["brokers"]["angel"]["computer_only"]
+        assert call("GET", "/api/phone", cookie=cookie)[0] == 403          # the pairing code never goes to a phone
+        assert call("POST", "/api/phone/reset", body={}, cookie=cookie)[0] == 403
+        assert call("GET", "/", headers={"Host": f"evil.example:{port}"}, cookie=cookie)[0] == 403
+
+        plan = {"market": "UPX", "tf": "1d", "setup": "breakout", "side": 1, "qty": 10, "entry": 100, "stop": 95, "target": 110}
+        pv = json.loads(call("POST", "/api/preview", body=plan, cookie=cookie)[2])
+        assert pv["computer_only"] and not pv["live"]
+        st, _, body = call("POST", "/api/place", body={**plan, "confirm": True, "record": True}, cookie=cookie)
+        r = json.loads(body)
+        assert st == 200 and not sent and r["trade"]["broker_ids"] == {}   # recorded, nothing sent from the phone
+
+        live = app.action("/api/place", {**plan, "market": "UPX", "confirm": True, "record": True})   # computer
+        assert sent and live["trade"]["broker_ids"]
+        st, _, body = call("POST", "/api/close", body={"id": live["trade"]["id"], "price": 101}, cookie=cookie)
+        assert st == 400 and b"from the computer" in body
+
+        phone.reset()                                                      # unpair all phones
+        assert call("GET", "/api/state", cookie=cookie)[0] == 401
+        phone.enabled = False
+        assert call("GET", "/")[0] == 403
+        assert call("GET", "/", host="127.0.0.1")[0] == 200                 # the computer itself is never locked out
+    finally:
+        srv.shutdown()
+        srv.server_close()

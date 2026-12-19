@@ -38,9 +38,13 @@
   .modes { display: inline-flex; border: 1px solid #C79A92; border-radius: 3px; overflow: hidden; }
   .modes button { background: none; border: 0; color: #F6EFE6; padding: 5px 12px; cursor: pointer; }
   .modes button[aria-pressed="true"] { background: #F6EFE6; color: var(--cover-deep); font-weight: 600; }
+  .tools { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
   .install { background: none; border: 1px solid var(--thread); color: #F3E3B5; border-radius: 3px;
-    padding: 5px 12px; cursor: pointer; margin-left: 10px; }
+    padding: 5px 12px; cursor: pointer; }
   .install:hover { background: rgba(184,145,47,.18); }
+  .qr { display: block; width: 232px; height: 232px; margin: 6px 0 12px; border: 10px solid #fff; outline: 1px solid var(--rule); image-rendering: pixelated; }
+  .qrlink { font-size: 12px; color: var(--muted); word-break: break-all; }
+  .mode-badge.phone { background: #F6EEDB; color: var(--wait); }
 
   /* the stamp: the one memorable thing */
   .stamp { display: inline-grid; place-items: center; min-width: 98px; padding: 6px 10px; border: 2.5px double currentColor;
@@ -121,6 +125,8 @@
     .slip { grid-template-columns: 1fr; } .slip .stampcol { grid-row: auto; grid-column: 1; }
     .brow { grid-template-columns: 92px 1fr; } .brow .mood { display: none; } .brow .why { grid-column: 1 / -1; }
     .bdetail { padding-left: 18px; }
+    .cover-in { gap: 10px; } .tools { flex-direction: row; flex-wrap: wrap; }
+    dialog { padding: 18px 16px; }
   }
   .lw { width: 100%; max-width: 760px; height: 300px; margin-top: 12px; position: relative; }
   .lw.small { height: 220px; }
@@ -136,6 +142,7 @@
   .linkbtn { background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 7px 4px; }
 </style>
 <script src="/static/lightweight-charts.js"></script>
+<script src="/static/qrcode.js"></script>
 </head>
 <body>
 <header class="cover">
@@ -148,10 +155,13 @@
       <div class="facts" id="todayFacts"></div>
       <span class="stamp big" id="todayStamp">…</span>
     </div>
-    <div class="modes" role="group" aria-label="Detail">
-      <button id="mSimple" aria-pressed="true">Simple</button><button id="mExpert" aria-pressed="false">Expert</button>
+    <div class="tools">
+      <div class="modes" role="group" aria-label="Detail">
+        <button id="mSimple" aria-pressed="true">Simple</button><button id="mExpert" aria-pressed="false">Expert</button>
+      </div>
+      <button class="install" id="phoneBtn" title="Open the Copilot on your phone over your Wi-Fi">On your phone</button>
+      <button class="install" id="installBtn" hidden title="Put the Copilot on your taskbar or Start menu as its own app">Install as app</button>
     </div>
-    <button class="install" id="installBtn" hidden title="Put the Copilot on your taskbar or Start menu as its own app">Install as app</button>
   </div>
 </header>
 
@@ -159,6 +169,7 @@
   <div id="banner"></div>
   <div id="app"><p class="quiet">Loading prices and measuring every setup. The first time takes a few minutes.</p></div>
   <dialog id="orderBox"></dialog>
+  <dialog id="phoneBox"></dialog>
   <footer>The Copilot measures each setup on years of past candles, including costs, and only grants permission where
     it made money. Past results don't promise future ones, and about half of good trades still lose. Keep each risk small.
     Not financial advice. Charts: TradingView Lightweight Charts.</footer>
@@ -299,9 +310,11 @@ async function orderFlow(p, f) {
   try { pv = await post("/api/preview", body); } catch (e) { alert(e.message); return; }
   const real = pv.live;
   box.innerHTML = `<h3>${p.side === 1 ? "Buy" : "Sell short"} ${esc(p.market)} at ${esc(pv.title)}</h3>
-    <span class="mode-badge ${real ? "real" : "practice"}">${real ? "Real money: these orders are sent now" : pv.sends_orders ? "Practice mode: nothing is sent" : "You place these yourself"}</span>
+    <span class="mode-badge ${real ? "real" : pv.computer_only ? "phone" : "practice"}">${real ? "Real money: these orders are sent now" : pv.computer_only ? "From the phone, nothing is sent" : pv.sends_orders ? "Practice mode: nothing is sent" : "You place these yourself"}</span>
     ${pv.problem ? `<div class="banner">${esc(pv.problem)}</div>` : `<ol>${pv.steps.map(s => `<li>${esc(s.what)}</li>`).join("")}</ol>`}
-    ${!real && pv.sends_orders && !pv.problem ? `<p class="lede">To let the Copilot send orders for you, set "live": true for ${esc(pv.title)} in copilot.json and add your API keys. Until then, place these in the ${esc(pv.title)} app.</p>` : ""}
+    ${pv.computer_only && !pv.problem ? `<p class="lede">The Copilot sends real orders only from your computer. Place these in the ${esc(pv.title)} app on this phone, then record it here.</p>` : ""}
+    ${!real && !pv.computer_only && pv.sends_orders && !pv.problem && S.viewer === "phone" ? `<p class="lede">Place these in the ${esc(pv.title)} app, then record it here.</p>` : ""}
+    ${!real && !pv.computer_only && pv.sends_orders && !pv.problem && S.viewer !== "phone" ? `<p class="lede">To let the Copilot send orders for you, set "live": true for ${esc(pv.title)} in copilot.json and add your API keys. Until then, place these in the ${esc(pv.title)} app.</p>` : ""}
     <div class="row"><button class="btn light" value="cancel" data-act="cancel">Cancel</button>
     ${pv.problem ? "" : real ? `<button class="btn danger" data-act="send">Send real orders</button>`
                               : `<button class="btn" data-act="record">I placed these, record it</button>`}</div>`;
@@ -485,13 +498,54 @@ async function load() {
     if (!s.ready) { setTimeout(load, 5000); return; }
     const typing = (document.activeElement && ["INPUT", "SELECT"].includes(document.activeElement.tagName)) || $("orderBox").open;
     S = s;
+    $("phoneBtn").hidden = s.viewer === "phone";
     if (!typing) render();
   } catch (e) {
-    $("banner").innerHTML = `<div class="banner">Can't reach the Copilot. Start it again: double-click <b>Trade Copilot</b> (or run <b>python -m mini_bot.copilot_app --app</b>).</div>`;
+    $("banner").innerHTML = S && S.viewer === "phone"
+      ? `<div class="banner">Can't reach the Copilot. Is it running on your computer, and is this phone on the same Wi-Fi?</div>`
+      : `<div class="banner">Can't reach the Copilot. Start it again: double-click <b>Trade Copilot</b> (or run <b>python -m mini_bot.copilot_app --app</b>).</div>`;
   }
 }
 load();
 setInterval(load, 60000);
+
+// On your phone: pair a phone by QR code. It then opens the Copilot over your Wi-Fi.
+async function phoneFlow() {
+  const box = $("phoneBox");
+  let info;
+  try { info = await (await fetch("/api/phone", {cache: "no-store"})).json(); } catch (e) { alert("Can't reach the Copilot."); return; }
+  const close = `<button class="btn light" data-act="close">Close</button>`;
+  if (!info.enabled) {
+    box.innerHTML = `<h3>Open the Copilot on your phone</h3>
+      <p class="lede">Phone access is off. To turn it on, set <b>"phone": true</b> in copilot.json and start the Copilot again.
+      If Windows asks whether Python (or TradeCopilot) may use the network, allow <b>Private networks</b> only.</p>
+      <p class="lede">Your phone then opens it over your home Wi-Fi, while the Copilot runs on this computer.</p>
+      <div class="row">${close}</div>`;
+  } else if (!info.url) {
+    box.innerHTML = `<h3>Open the Copilot on your phone</h3>
+      <p class="lede">Phone access is on, but this computer isn't on a network right now. Connect it to your Wi-Fi and try again.</p>
+      <div class="row">${close}</div>`;
+  } else {
+    const q = qrcode(0, "M"); q.addData(info.url); q.make();
+    box.innerHTML = `<h3>Open the Copilot on your phone</h3>
+      <ol><li>Join the same Wi-Fi as this computer.</li>
+        <li>Scan this code with the phone's camera and open the link.</li>
+        <li>Add it to your home screen (Share → Add to Home Screen, or ⋮ → Add to Home screen).</li></ol>
+      <img class="qr" alt="Pairing code" src="${q.createDataURL(8, 0)}">
+      <p class="qrlink">${esc(info.url)}</p>
+      <p class="lede">The phone shows your board, charts and trades, and records trades you place in your broker's app.
+      Real orders are sent only from this computer. Keep this code private: anyone on your Wi-Fi with it can see your trades.</p>
+      <div class="row">${close}<button class="btn light" data-act="reset">Unpair all phones</button></div>`;
+  }
+  box.querySelectorAll("[data-act]").forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    if (b.dataset.act === "close") return box.close();
+    if (!confirm("Every paired phone will need to scan a new code. Continue?")) return;
+    await post("/api/phone/reset", {}); box.close(); phoneFlow();
+  });
+  if (!box.open) box.showModal();
+}
+$("phoneBtn").addEventListener("click", phoneFlow);
 
 // Installable app: Edge/Chrome offer "Install as app"; once installed it opens in its own window from the taskbar.
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
