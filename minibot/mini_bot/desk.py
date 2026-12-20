@@ -4,6 +4,7 @@ Nothing here places orders. It grants or refuses PERMISSION and tells you exactl
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -83,9 +84,8 @@ class Desk:
         sp, fx = self.specs[name], self.rate(name)
         money = self.cfg.account * self.rules.risk_pct / 100
         units = money / (risk_per_unit * fx)
-        cash_only = sp["group"].startswith("india") or sp["group"] in ("crypto", "stock")
-        if cash_only:
-            units = min(units, self.cfg.account * 0.5 / (price * fx))           # one idea ≤ half the account
+        cap = self.cfg.account * self.rules.max_position_pct / 100
+        units = min(units, cap / (price * fx))                                  # one idea ≤ max_position_pct
         lot = sp["lot"]
         if lot:
             units = math.floor(units / lot) * lot
@@ -179,7 +179,9 @@ class Desk:
         plans.sort(key=lambda p: (rank[p["verdict"]], -(p["stats"]["avg_R"] or -9)))
         best = plans[0] if plans else None
         dead = self._dead_timeframe(name, tf)
-        if dead:
+        if name in self.rules.blocked:
+            perm, why, best, plans = "AVOID", ["You put this market on your blocked list."], None, []
+        elif dead:
             perm, why, best, plans = "AVOID", [dead], None, []
         elif best is None:
             perm, why = "WAIT", [self._no_setup_reason(x, sp)]
@@ -278,6 +280,36 @@ class Desk:
         if t["qty"] <= 0 or t["side"] * (t["entry"] - t["stop"]) <= 0:
             raise ValueError("the stop must be below the entry for a buy and above it for a short, and units above 0")
         return t
+
+    def order_checks(self, t: dict) -> list[str]:
+        """Your rules, checked on this exact order before anything is sent. Empty = all clear."""
+        r, cur, out = self.rules, self.cfg.currency, []
+        name = t["market"]
+        fx = self.rate(name) if name in self.specs else 1.0
+        if name in r.blocked:
+            out.append(f"{name} is on your blocked list.")
+        if r.one_per_market and any(j["market"] == name and j["status"] == "open" for j in self.journal()):
+            out.append(f"You already have an open trade on {name}. One at a time per market.")
+        value = t["qty"] * t["entry"] * fx
+        cap = self.cfg.account * r.max_position_pct / 100
+        if value > cap * 1.01:
+            out.append(f"This position is worth {cur}{value:,.0f}, over your limit of {cur}{cap:,.0f} "
+                       f"({r.max_position_pct:g}% of the account) for one market.")
+        risk = t["qty"] * abs(t["entry"] - t["stop"]) * fx
+        allowed = self.cfg.account * r.risk_pct / 100
+        if risk > allowed * 1.1:
+            out.append(f"This trade risks {cur}{risk:,.0f} if the stop is hit; your rule is {cur}{allowed:,.0f} a trade. "
+                       "Use fewer units or a closer stop.")
+        out += self.guard()["reasons"]
+        return out
+
+    def fingerprint(self, t: dict, broker: str) -> str:
+        """Ties your confirmation to this exact order: any change of market, side, size, prices or broker, or a new
+        day, gives a different fingerprint."""
+        day = datetime.fromtimestamp(self.clock() / 1000, IST).date().isoformat()
+        key = [t["market"], t["side"], round(t["qty"], 10), round(t["entry"], 10), round(t["stop"], 10),
+               None if t["target"] is None else round(t["target"], 10), broker, day]
+        return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
 
     # ------------------------------------------------------------------------------------------ open trades
     def manage(self, t: dict) -> dict:

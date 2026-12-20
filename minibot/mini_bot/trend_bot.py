@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 
 from . import sources
 from .notify import Notifier
-from .trend import Market, TrendSettings, plan, should_exit, signals, trail
+from .trend import Market, TrendSettings, plan, should_exit, signals, trail, trim_units
 
 log = logging.getLogger("mini.trend_bot")
 DAY = 86_400_000
@@ -84,6 +84,8 @@ class PaperTrend:
         s = s or TrendSettings()
         eq = self.equity()
         q = min(risk_money / stop_distance, eq * s.max_notional / price)
+        if s.trim_above:
+            q = min(q, eq * s.trim_above / price)
         if s.max_total_notional is not None:
             in_use = sum(p["lots"] * self.marks.get(n, p["price"]) for n, p in self.pos.items())
             q = min(q, max(0.0, s.max_total_notional * eq - in_use) / (price * (1 + self.markets[symbol].cost_pct / 100)))
@@ -99,6 +101,15 @@ class PaperTrend:
 
     def position(self, symbol, ticket):
         return self.pos.get(symbol)
+
+    def reduce(self, symbol, ticket, lots, price=None):
+        """Sell part of a position (a trim). Returns (lots closed, fill price)."""
+        p = self.pos[symbol]
+        lots = min(lots, p["lots"])
+        px = price * (1 - p["side"] * self.markets[symbol].cost_pct / 100)
+        self.cash += p["side"] * lots * (px - p["price"])
+        p["lots"] -= lots
+        return lots, px
 
     def move_stop(self, symbol, ticket, stop):
         pass
@@ -155,7 +166,9 @@ class TrendBot:
         os.replace(tmp, self.state_path)
 
     def _journal(self, name: str, pos: dict, exit_px: float, why: str) -> None:
-        r = pos["side"] * (exit_px - pos["entry"]) / pos["risk"] if pos["risk"] else 0.0
+        lots0 = pos.get("lots0", pos["lots"])               # after a trim, the trimmed part still counts toward R
+        gain = pos["side"] * (exit_px - pos["entry"]) * pos["lots"] + pos.get("realized", 0.0)
+        r = gain / (pos["risk"] * lots0) if pos["risk"] and lots0 else 0.0
         new = not os.path.exists(self.journal_path)
         with open(self.journal_path, "a", newline="") as fh:
             w = csv.writer(fh)
@@ -209,6 +222,10 @@ class TrendBot:
         if self.paper:
             for name, row in latest.items():
                 self.broker.marks[name] = float(row["close"])
+        if self.s.trim_above:
+            for name in fresh:
+                if name in P and name in latest:
+                    self._trim(name, latest[name])
         self._risk_check()
         if fresh and self._can_open():
             held = {n: p["side"] for n, p in P.items()}
@@ -328,7 +345,9 @@ class TrendBot:
         if self.paper:
             lots = self.broker.lots_for(name, risk_money, dist, side, price, self.s)
         else:
-            lots = self.broker.lots_for(name, risk_money, dist, side)
+            cap = self.broker.equity() * self.s.trim_above if self.s.trim_above else None
+            lots = self.broker.lots_for(name, risk_money, dist, side, max_value=cap) if cap else \
+                self.broker.lots_for(name, risk_money, dist, side)
         if lots <= 0:
             self.notify.send(f"{name}: {'BUY' if side == 1 else 'SELL'} signal but the size is below the broker minimum.")
             return
@@ -388,6 +407,30 @@ class TrendBot:
             tag = "BUY zone" if lo else ("SELL zone" if sh and self.s.allow_short else "")
             lines.append(f"  {n:14s} {sc:+.2f}  {tag}")
         return "\n".join(lines)
+
+    def _trim(self, name: str, row) -> None:
+        """A winner grew past trim_above + trim_band of the account: sell the part above trim_above."""
+        pos, price = self.state["positions"][name], float(row["close"])
+        eq = self.broker.equity()
+        cut = trim_units(pos["lots"], price, eq, self.s, self.markets[name].lot if self.paper else None)
+        if cut <= 0:
+            return
+        share = pos["lots"] * price / eq * 100
+        if self.paper:
+            done, px = self.broker.reduce(name, pos.get("ticket"), cut, price)
+        else:
+            done, px = self.broker.reduce(name, pos.get("ticket"), cut)
+        if done <= 0:
+            return
+        pos.setdefault("lots0", pos["lots"])
+        pos["lots"] = round(pos["lots"] - done, 8)
+        pos["realized"] = pos.get("realized", 0.0) + pos["side"] * done * (px - pos["entry"])
+        msg = (f"TRIM {name}: {'sell' if pos['side'] == 1 else 'buy back'} {done:g} of it ({share:.0f}% of the account, "
+               f"your cap is {self.s.trim_above * 100:.0f}%). Keep the other {pos['lots']:g} and its stop.")
+        if self.alerts:
+            self._order(msg + f" Then change the GTT stop-loss quantity to {pos['lots']:g}.")
+        else:
+            self.notify.send(msg)
 
     def _close(self, name: str, price: float, why: str) -> None:
         pos = self.state["positions"].pop(name)

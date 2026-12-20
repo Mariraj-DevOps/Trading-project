@@ -77,9 +77,10 @@ class MT5Broker:
             raise ValueError(f"{symbol} not found at this broker: check the name in Market Watch")
         return info
 
-    def lots_for(self, symbol: str, risk_money: float, stop_distance: float, side: int) -> float:
+    def lots_for(self, symbol: str, risk_money: float, stop_distance: float, side: int,
+                 max_value: float | None = None) -> float:
         """Lots so that a stop hit loses about risk_money (in account currency), within broker limits and
-        using at most half of the free margin."""
+        using at most half of the free margin; and, with max_value, worth at most that much (account currency)."""
         info = self._info(symbol)
         per_lot = stop_distance / info.trade_tick_size * info.trade_tick_value
         if per_lot <= 0:
@@ -92,6 +93,10 @@ class MT5Broker:
         free = float(self.mt.account_info().margin_free)
         if margin_one > 0:
             lots = min(lots, 0.5 * free / margin_one)
+        if max_value is not None:
+            value_one = price / info.trade_tick_size * info.trade_tick_value      # what 1 lot is worth
+            if value_one > 0:
+                lots = min(lots, max_value / value_one)
         step = info.volume_step
         lots = int(lots / step + 1e-9) * step
         lots = min(lots, info.volume_max)
@@ -154,6 +159,25 @@ class MT5Broker:
                "comment": "mini trend exit", "type_time": self.mt.ORDER_TIME_GTC, "type_filling": self._filling(info)}
         res = self._send(req, f"{symbol} close")
         return float(res.price or (tick.bid if buy else tick.ask))
+
+    def reduce(self, symbol: str, ticket: int, lots: float) -> tuple[float, float]:
+        """Close part of a position (a trim). Returns (lots actually closed, fill price); (0, 0) if below the minimum."""
+        p = self.position(symbol, ticket)
+        if p is None:
+            return 0.0, 0.0
+        info = self._info(symbol)
+        step = info.volume_step
+        lots = round(min(int(lots / step + 1e-9) * step, float(p.volume) - info.volume_min), 8)
+        if lots < info.volume_min:                    # too small, or it would leave less than the minimum
+            return 0.0, 0.0
+        tick = self.mt.symbol_info_tick(symbol)
+        buy = p.type == self.mt.POSITION_TYPE_BUY
+        req = {"action": self.mt.TRADE_ACTION_DEAL, "symbol": symbol, "volume": float(lots),
+               "type": self.mt.ORDER_TYPE_SELL if buy else self.mt.ORDER_TYPE_BUY, "position": int(ticket),
+               "price": tick.bid if buy else tick.ask, "deviation": self.deviation, "magic": MAGIC,
+               "comment": "mini trend trim", "type_time": self.mt.ORDER_TIME_GTC, "type_filling": self._filling(info)}
+        res = self._send(req, f"{symbol} trim")
+        return lots, float(res.price or (tick.bid if buy else tick.ask))
 
     def last_exit_price(self, symbol: str, ticket: int) -> float | None:
         """Where the broker closed the position (e.g. the stop was hit while the bot was away)."""

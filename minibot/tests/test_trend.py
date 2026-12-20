@@ -272,3 +272,48 @@ def test_dashboard_reads_what_the_bot_writes(tmp_path):
         assert json.loads(urllib.request.urlopen(base + "/api/view").read())["view"]["mode"] == "alerts"
     finally:
         srv.shutdown()
+
+
+def test_trim_cuts_a_winner_back_to_its_cap(tmp_path):
+    from mini_bot.trend import trim_units
+    s = TrendSettings(trim_above=0.2, trim_band=0.05)
+    assert trim_units(10, 100, 10_000, s) == 0                       # 10% of the account: fine
+    assert trim_units(24, 100, 10_000, s) == 0                       # 24%: inside the band, no tiny trade
+    assert abs(trim_units(30, 100, 10_000, s) - 10) < 1e-9           # 30% → back to 20%
+    assert trim_units(30, 100, 10_000, s, lot=4) == 8                # whole lots only, rounded down
+    assert trim_units(30, 100, 10_000, TrendSettings()) == 0         # off by default
+
+    frames = {f"T{i}": daily(1600, seed=40 + i, regimes=True) for i in range(3)}
+    m = mk(frames)
+    off = backtest(frames, m, TrendSettings())
+    on = backtest(frames, m, TrendSettings(trim_above=0.1, trim_band=0.02))
+    assert any(t["trimmed"] for t in on["_trades"]) and not any(t["trimmed"] for t in off["_trades"])
+    assert on["cagr_pct"] != off["cagr_pct"]
+
+    bot, view = make_trend_bot(tmp_path, frames, trend={"trim_above": 0.1, "trim_band": 0.02})
+    trimmed = []
+    bot.notify.send = trimmed.append
+    for _ in range(900):
+        if run_days(bot, view, 1, frames) == "exit":
+            break
+        eq = bot.broker.equity()
+        for n, p in bot.broker.pos.items():
+            if n in bot.state["positions"] and bot.state["last_bar"].get(n) == int(frames[n]["ts"].iat[view["upto"] - 1]):
+                assert p["lots"] * bot.broker.marks[n] <= 0.12 * eq + 1e-6   # after each daily check: within cap + band
+                assert abs(bot.state["positions"][n]["lots"] - p["lots"]) < 1e-6
+    assert any(t.startswith("TRIM ") for t in trimmed)
+
+
+def test_mt5_trims_part_of_a_position():
+    fake = FakeMT5()
+    mt5mod.use(fake)
+    try:
+        b = mt5mod.MT5Broker()
+        b.open("XAUUSD", 1, 0.05, 1970.0)
+        done, px = b.reduce("XAUUSD", 77, 0.027)
+        req = fake.sent[-1]
+        assert done == 0.02 and req["volume"] == 0.02 and req["position"] == 77 and req["type"] == fake.ORDER_TYPE_SELL
+        assert b.reduce("XAUUSD", 77, 0.005) == (0.0, 0.0)               # below the broker minimum: nothing sent
+        assert b.reduce("XAUUSD", 77, 0.05)[0] == 0.04                   # never closes the whole position
+    finally:
+        mt5mod.use(None)

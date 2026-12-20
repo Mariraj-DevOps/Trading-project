@@ -18,9 +18,12 @@
   "max_open_risk_pct": 2.0,
   "min_trades": 60,
   "min_edge_R": 0.1,
-  "max_cost_R": 0.25
+  "max_cost_R": 0.25,
+  "max_position_pct": 35,
+  "one_per_market": true,
+  "blocked": []
  },
- "_rules": "risk_pct: % of the account lost if a stop is hit. daily_loss_pct / max_trades_day / cooldown_losses: when the Copilot stops you for the day. min_trades / min_edge_R: how much proof a setup needs before permission.",
+ "_rules": "risk_pct: % of the account lost if a stop is hit. daily_loss_pct / max_trades_day / cooldown_losses: when the Copilot stops you for the day. min_trades / min_edge_R: how much proof a setup needs before permission. Checked on every order before it is sent: max_position_pct (one market's position at most this % of the account), one_per_market (no second trade on a market you hold), blocked (markets you never trade, e.g. [\"DOGEUSDT\"]), the risk of the trade and today's guardrails.",
  "brokers": {
   "angel": {
    "live": false
@@ -37,6 +40,7 @@
  },
  "_brokers": "Where each market's orders go: angel (Angel One, NSE), delta (Delta Exchange India, crypto futures, buy and sell), binance (spot, buy only), manual (INDmoney, Groww, MT5 or any app: you place the shown order). All start in practice mode (\"live\": false): the Copilot shows the exact orders and sends nothing. For real orders set \"live\": true and set the API keys as environment variables (see the README). Per market: \"broker\", and optionally \"broker_symbol\" (e.g. NIFTYBEES-EQ, BTCUSD).",
  "phone": false,
+ "_news": "Each market's \"news\" words are searched on Google News (India) and Yahoo Finance for your open and granted trades, every 20 minutes. Crypto uses the coin's name. Headlines are for awareness: they never change a permission.",
  "_phone": "true: phones on your Wi-Fi that you pair (press On your phone and scan the code) can open the Copilot. Real orders are still sent only from the computer.",
  "history_days": {
   "15m": 1100,
@@ -49,6 +53,7 @@
  "markets": [
   {
    "name": "NIFTYBEES",
+   "news": "Nifty 50",
    "group": "india_index",
    "source": "yahoo",
    "symbol": "NIFTYBEES.NS",
@@ -61,6 +66,7 @@
   },
   {
    "name": "JUNIORBEES",
+   "news": "Nifty Next 50",
    "group": "india_index",
    "source": "yahoo",
    "symbol": "JUNIORBEES.NS",
@@ -73,6 +79,7 @@
   },
   {
    "name": "BANKBEES",
+   "news": "Bank Nifty",
    "group": "india_index",
    "source": "yahoo",
    "symbol": "BANKBEES.NS",
@@ -85,6 +92,7 @@
   },
   {
    "name": "PSUBNKBEES",
+   "news": "PSU bank stocks",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "PSUBNKBEES.NS",
@@ -97,6 +105,7 @@
   },
   {
    "name": "CPSEETF",
+   "news": "CPSE stocks",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "CPSEETF.NS",
@@ -109,6 +118,7 @@
   },
   {
    "name": "INFRABEES",
+   "news": "Nifty Infra",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "INFRABEES.NS",
@@ -121,6 +131,7 @@
   },
   {
    "name": "CONSUMBEES",
+   "news": "FMCG stocks India",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "CONSUMBEES.NS",
@@ -133,6 +144,7 @@
   },
   {
    "name": "ITBEES",
+   "news": "Nifty IT",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "ITBEES.NS",
@@ -145,6 +157,7 @@
   },
   {
    "name": "PHARMABEES",
+   "news": "Nifty Pharma",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "PHARMABEES.NS",
@@ -157,6 +170,7 @@
   },
   {
    "name": "AUTOBEES",
+   "news": "Nifty Auto",
    "group": "india_sector",
    "source": "yahoo",
    "symbol": "AUTOBEES.NS",
@@ -169,6 +183,7 @@
   },
   {
    "name": "GOLDBEES",
+   "news": "gold price India",
    "group": "india_metals",
    "source": "yahoo",
    "symbol": "GOLDBEES.NS",
@@ -181,6 +196,7 @@
   },
   {
    "name": "SILVERBEES",
+   "news": "silver price India",
    "group": "india_metals",
    "source": "yahoo",
    "symbol": "SILVERBEES.NS",
@@ -193,6 +209,7 @@
   },
   {
    "name": "MON100",
+   "news": "Nasdaq 100",
    "group": "india_global",
    "source": "yahoo",
    "symbol": "MON100.NS",
@@ -205,6 +222,7 @@
   },
   {
    "name": "HNGSNGBEES",
+   "news": "Hang Seng",
    "group": "india_global",
    "source": "yahoo",
    "symbol": "HNGSNGBEES.NS",
@@ -217,6 +235,7 @@
   },
   {
    "name": "MAFANG",
+   "news": "NYSE FANG stocks",
    "group": "india_global",
    "source": "yahoo",
    "symbol": "MAFANG.NS",
@@ -229,6 +248,7 @@
   },
   {
    "name": "XAUUSD",
+   "news": "gold price",
    "group": "metals",
    "source": "yahoo",
    "symbol": "GC=F",
@@ -239,6 +259,7 @@
   },
   {
    "name": "XAGUSD",
+   "news": "silver price",
    "group": "metals",
    "source": "yahoo",
    "symbol": "SI=F",
@@ -249,6 +270,7 @@
   },
   {
    "name": "EURUSD",
+   "news": "EUR/USD",
    "group": "fx",
    "source": "yahoo",
    "symbol": "EURUSD=X",
@@ -259,6 +281,7 @@
   },
   {
    "name": "GBPUSD",
+   "news": "GBP/USD",
    "group": "fx",
    "source": "yahoo",
    "symbol": "GBPUSD=X",
@@ -269,6 +292,7 @@
   },
   {
    "name": "USDJPY",
+   "news": "USD/JPY",
    "group": "fx",
    "source": "yahoo",
    "symbol": "JPY=X",
@@ -280,6 +304,7 @@
   },
   {
    "name": "AUDUSD",
+   "news": "AUD/USD",
    "group": "fx",
    "source": "yahoo",
    "symbol": "AUDUSD=X",
@@ -290,6 +315,7 @@
   },
   {
    "name": "USDCAD",
+   "news": "USD/CAD",
    "group": "fx",
    "source": "yahoo",
    "symbol": "CAD=X",
@@ -301,6 +327,7 @@
   },
   {
    "name": "US500",
+   "news": "S&P 500",
    "group": "index",
    "source": "yahoo",
    "symbol": "^GSPC",
@@ -311,6 +338,7 @@
   },
   {
    "name": "NAS100",
+   "news": "Nasdaq",
    "group": "index",
    "source": "yahoo",
    "symbol": "^NDX",
@@ -321,6 +349,7 @@
   },
   {
    "name": "GER40",
+   "news": "DAX",
    "group": "index",
    "source": "yahoo",
    "symbol": "^GDAXI",
@@ -332,6 +361,7 @@
   },
   {
    "name": "USOIL",
+   "news": "crude oil",
    "group": "energy",
    "source": "yahoo",
    "symbol": "CL=F",

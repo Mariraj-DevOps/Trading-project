@@ -21,7 +21,10 @@
     "max_total_notional": 1.0,
     "_stop_on_close": "Free Indian ETF data has bad intraday ticks (lows 2%+ off on ~6% of days): judge stops on the daily close and trade in the next session.",
     "stop_on_close": true,
-    "fill_at": "close"
+    "fill_at": "close",
+    "_trim": "Optional, calmer: trim_above 0.15 sells part of any ETF that grows past 20% of the account (15% + the 5% band) back to 15%, and starts new ones no bigger than 15%. Tested 2006-2026: 5.6% a year with a 7.6% worst fall, instead of 6.3% and 10.1%. Less growth, smaller falls. Off (null) by default.",
+    "trim_above": null,
+    "trim_band": 0.05
   },
 
   "_markets": "name = the NSE symbol you type in your broker app. lot 1 = whole units. cost_pct (per side) covers brokerage, STT, stamp duty, exchange fees and the spread.",

@@ -273,6 +273,23 @@ demat account:
 - Yahoo data is free and imperfect (the bot cleans zero prices and one-day spikes). Check a few alerts against your
   broker's chart before trusting it with money.
 
+### Optional: a calmer version (trim big winners)
+
+The Trend Portfolio lets winners run, so one ETF can grow into a large part of your money. `"trim_above": 0.15`
+in `india.json`'s `trend` settings caps that. New positions start at no more than 15% of the account. One that grows
+past 20% (15% + the 5% `trim_band`, so no tiny trades) is cut back to 15%. You get a "TRIM" message with the units
+to sell and the new GTT quantity. Tested on the same 20 years:
+
+| | Growth a year | Worst fall | Sharpe |
+|---|---|---|---|
+| Off (default) | 6.3% | 10.1% | 1.23 |
+| `trim_above` 0.15 | 5.6% | 7.6% | 1.21 |
+| Risking less instead (0.5% a trade) | 4.2% | 8.3% | 1.19 |
+
+It's a trade-off, not an improvement: less growth for smaller falls. It cut the worst fall in 9 of 9 variations
+of the settings, and gave more growth per unit of fall in 7 of 9. If you want smaller falls, it costs less growth
+than simply risking less. On the global portfolio it only made things worse, so it's off there.
+
 ### Step by step
 
 ```bash
@@ -444,6 +461,26 @@ and check it in the broker app.
 
 **Phone alerts.** Set `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID` and the app messages you once for each new granted
 trade and each "tighten / take profit / exit" on an open trade.
+
+**Your rules, checked on every order.** Before anything is sent, the exact order is checked against the
+`rules` in `copilot.json`. If any check fails, the order window shows **Your rules say no** with the reasons, and
+a real order isn't sent at all. The checks:
+
+- `max_position_pct` (35): one market's position is worth at most this % of your account. Plans are sized within it.
+- `one_per_market` (true): no second trade on a market you already hold.
+- `blocked` ([]): markets you never want to trade, e.g. `["DOGEUSDT"]`. They show as Avoid on the board.
+- The trade's risk: refused if your edits make it risk more than `risk_pct` of the account (10% slack).
+- Today's guardrails: daily loss limit, trades per day, the cooldown after losses and open risk.
+
+Your confirmation is tied to the order you reviewed: if the units, prices, broker or day change after you looked,
+**Send real orders** is refused until you open it again. In practice mode you can still record a trade you
+placed anyway; the coach counts it.
+
+**News watch.** For your open trades and today's granted trades, the Copilot searches Google News (India
+edition) and Yahoo Finance every 20 minutes, using each market's `"news"` words (e.g. "Bank Nifty"; crypto uses the
+coin's name). The last 3 days of headlines appear under the chart. A new headline on an open trade also comes to
+Telegram, once. Headlines are for awareness only: they weren't part of the tested edge, and they never change a
+permission. Don't let one headline override your stop.
 
 ### On TradingView (optional)
 

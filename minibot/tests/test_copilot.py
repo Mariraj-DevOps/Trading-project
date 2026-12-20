@@ -196,7 +196,13 @@ def test_place_flow_practice_and_live(tmp_path):
     d.brokers["angel"] = AngelOne({"live": True}, client=Fake())
     with pytest.raises(ValueError):
         app.action("/api/place", {**plan, "record": True})                  # real orders need on-screen confirmation
-    r = app.action("/api/place", {**plan, "confirm": True, "record": True})
+    with pytest.raises(ValueError):                                         # ...on the order you actually reviewed
+        app.action("/api/place", {**plan, "confirm": True, "record": True})
+    app.action("/api/close", {"id": d.journal()[-1]["id"], "price": 100})   # the practice trade, so UPX is free again
+    fp = app.action("/api/preview", plan)["fingerprint"]
+    with pytest.raises(ValueError):
+        app.action("/api/place", {**plan, "qty": 11, "confirm": True, "record": True, "fingerprint": fp})
+    r = app.action("/api/place", {**plan, "confirm": True, "record": True, "fingerprint": fp})
     assert r["placed"]["ok"] and r["trade"]["broker_ids"]["gtt_id"] == 5
 
 
@@ -275,7 +281,14 @@ def test_phone_pairing_and_computer_only_orders(tmp_path):
         r = json.loads(body)
         assert st == 200 and not sent and r["trade"]["broker_ids"] == {}   # recorded, nothing sent from the phone
 
-        live = app.action("/api/place", {**plan, "market": "UPX", "confirm": True, "record": True})   # computer
+        fp = app.action("/api/preview", plan)["fingerprint"]                # computer: same market is already held
+        pv = app.action("/api/preview", plan)
+        assert any("already have an open trade" in c for c in pv["checks"])
+        with pytest.raises(ValueError):
+            app.action("/api/place", {**plan, "confirm": True, "record": True, "fingerprint": fp})
+        assert not sent
+        app.action("/api/close", {"id": r["trade"]["id"], "price": 100})
+        live = app.action("/api/place", {**plan, "confirm": True, "record": True, "fingerprint": fp})
         assert sent and live["trade"]["broker_ids"]
         st, _, body = call("POST", "/api/close", body={"id": live["trade"]["id"], "price": 101}, cookie=cookie)
         assert st == 400 and b"from the computer" in body
@@ -288,3 +301,36 @@ def test_phone_pairing_and_computer_only_orders(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_order_checks_block_what_your_rules_forbid(tmp_path):
+    from mini_bot.brokers import AngelOne
+    from mini_bot.copilot_app import App
+    d = make_desk(tmp_path)
+    d.specs["UPX"].update(broker="angel", broker_symbol="UPX-EQ", broker_token="1")
+    sent = []
+
+    class Fake:
+        def placeOrderFullResponse(self, o): sent.append(o); return {"status": True, "data": {"orderid": "X"}}
+        def gttCreateRule(self, g): sent.append(g); return 5
+    d.brokers["angel"] = AngelOne({"live": True}, client=Fake())
+    app = App(d)
+    acct, r = d.cfg.account, d.rules
+    plan = {"market": "UPX", "tf": "1d", "setup": "breakout", "side": 1, "qty": 10, "entry": 100, "stop": 95, "target": 110}
+    assert app.action("/api/preview", plan)["checks"] == []
+
+    def checks(**kw):
+        return app.action("/api/preview", {**plan, **kw})["checks"]
+    big = acct * r.max_position_pct / 100 / 100 * 1.5                     # units worth 1.5× the position limit
+    assert any("over your limit" in c for c in checks(qty=big, stop=100 - 0.001))
+    assert any("risks" in c for c in checks(qty=10, stop=100 - acct * r.risk_pct / 100 / 10 * 2))   # twice the risk
+    r.blocked.append("UPX")
+    assert any("blocked list" in c for c in checks())
+    assert d.read_market("UPX", "1d")["permission"] == "AVOID"
+    pv = app.action("/api/preview", plan)
+    with pytest.raises(ValueError, match="Your rules say no"):
+        app.action("/api/place", {**plan, "confirm": True, "record": True, "fingerprint": pv["fingerprint"]})
+    assert not sent
+    r.blocked.clear()
+    units, _ = d._size("UPX", 100.0, 0.001)                                # a tiny stop can't make a giant position
+    assert units * 100 <= acct * r.max_position_pct / 100 + 1e-6

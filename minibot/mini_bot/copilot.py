@@ -162,6 +162,9 @@ class Rules:
     max_trades_day: int = 3
     cooldown_losses: int = 2      # this many losses in a row → pause until tomorrow
     max_open_risk_pct: float = 2.0
+    max_position_pct: float = 35.0  # one market's position is worth at most this % of the account
+    one_per_market: bool = True     # refuse a second trade on a market you already hold
+    blocked: list = field(default_factory=list)   # markets you never want to trade, e.g. ["DOGEUSDT"]
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Rules":
@@ -275,7 +278,7 @@ class CopilotConfig:
                               "lot": m.get("lot"),
                               "quote": m.get("quote", "INR" if m.get("group", "").startswith("india") else "USD"),
                               "broker": m.get("broker", "manual"), "broker_symbol": m.get("broker_symbol"),
-                              "broker_token": m.get("broker_token"), "allow_short": m.get("allow_short", not m.get("group", "").startswith("india"))}
+                              "broker_token": m.get("broker_token"), "news": m.get("news"), "allow_short": m.get("allow_short", not m.get("group", "").startswith("india"))}
         return out
 
 

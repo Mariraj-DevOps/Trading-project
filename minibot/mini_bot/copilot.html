@@ -131,6 +131,17 @@
   .lw { width: 100%; max-width: 760px; height: 300px; margin-top: 12px; position: relative; }
   .lw.small { height: 220px; }
   .lwnote { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .news { margin-top: 14px; max-width: 760px; border-top: 1px dashed var(--rule); padding-top: 10px; }
+  .news h4 { margin: 0 0 6px; font: 600 13px var(--sans); color: var(--muted); letter-spacing: .02em; }
+  .news ul { list-style: none; margin: 0; padding: 0; }
+  .news li { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 4px 0; font-size: 14px; }
+  .news .when { color: var(--muted); font-size: 12px; padding-top: 2px; }
+  .news .src { color: var(--muted); font-size: 12px; }
+  .news a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--rule); }
+  .news a:hover { border-bottom-color: var(--ink); }
+  .news .fresh { display: inline-block; font-size: 11px; font-weight: 600; color: var(--wait); border: 1px solid currentColor; padding: 0 4px; border-radius: 2px; margin-right: 4px; }
+  .checks { background: #FCEDEA; border: 1px solid #F0C4BC; color: var(--loss); padding: 10px 14px; border-radius: 3px; margin: 4px 0 12px; }
+  .checks b { display: block; margin-bottom: 4px; } .checks p { margin: 2px 0; }
   dialog { border: 1px solid var(--rule); border-top: 5px solid var(--cover); border-radius: 4px; padding: 22px 24px; max-width: 560px; width: calc(100% - 32px); color: var(--ink); }
   dialog::backdrop { background: rgba(30, 43, 58, .45); }
   dialog h3 { font: 600 20px/1.2 var(--serif); margin: 0 0 6px; }
@@ -270,6 +281,19 @@ function statsBlock(st) {
   </dl>`;
 }
 
+function ago(ms) {
+  const m = Math.max(0, (Date.now() - ms) / 60000);
+  return m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
+}
+
+function newsList(items, heading) {
+  if (!items || !items.length) return "";
+  return `<div class="news"><h4>${esc(heading)}</h4><ul>${items.map(n => `<li><span class="when">${ago(n.time)} ago</span>
+    <span>${n.new ? `<span class="fresh">Since you opened</span>` : ""}${n.link ? `<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>` : esc(n.title)}
+    <span class="src"> · ${esc(n.source)}</span></span></li>`).join("")}</ul>
+    <p class="lwnote">For awareness only. Headlines weren't part of the tested edge: your stop and plan still decide.</p></div>`;
+}
+
 function planSlip(row, p, verdict, why) {
   const side = p.side === 1 ? "Buy" : "Sell short";
   const can = verdict === "TRADE";
@@ -287,6 +311,7 @@ function planSlip(row, p, verdict, why) {
         <div><dt>Money at risk</dt><dd>${money(p.risk_money)}</dd></div><div><dt>Costs</dt><dd>${p.cost_R.toFixed(2)}R</dd></div>
       </dl>
       ${lwBox(row, {stop: p.stop, target: p.target, entry: p.entry})}
+      ${newsList(row.news, "In the news, last 3 days")}
     </div>
     ${can ? `<form class="actions" data-plan='${esc(JSON.stringify({market: p.market, tf: p.tf, setup: p.setup, side: p.side, target: p.target, permission: verdict}))}'>
       <label class="f">Units you bought<input name="qty" type="number" step="any" min="0" value="${p.qty}" required></label>
@@ -309,22 +334,24 @@ async function orderFlow(p, f) {
   let pv;
   try { pv = await post("/api/preview", body); } catch (e) { alert(e.message); return; }
   const real = pv.live;
+  const blocked = !!(pv.checks && pv.checks.length);
   box.innerHTML = `<h3>${p.side === 1 ? "Buy" : "Sell short"} ${esc(p.market)} at ${esc(pv.title)}</h3>
     <span class="mode-badge ${real ? "real" : pv.computer_only ? "phone" : "practice"}">${real ? "Real money: these orders are sent now" : pv.computer_only ? "From the phone, nothing is sent" : pv.sends_orders ? "Practice mode: nothing is sent" : "You place these yourself"}</span>
+    ${pv.checks && pv.checks.length ? `<div class="checks"><b>Your rules say no</b>${pv.checks.map(c => `<p>${esc(c)}</p>`).join("")}</div>` : ""}
     ${pv.problem ? `<div class="banner">${esc(pv.problem)}</div>` : `<ol>${pv.steps.map(s => `<li>${esc(s.what)}</li>`).join("")}</ol>`}
     ${pv.computer_only && !pv.problem ? `<p class="lede">The Copilot sends real orders only from your computer. Place these in the ${esc(pv.title)} app on this phone, then record it here.</p>` : ""}
     ${!real && !pv.computer_only && pv.sends_orders && !pv.problem && S.viewer === "phone" ? `<p class="lede">Place these in the ${esc(pv.title)} app, then record it here.</p>` : ""}
     ${!real && !pv.computer_only && pv.sends_orders && !pv.problem && S.viewer !== "phone" ? `<p class="lede">To let the Copilot send orders for you, set "live": true for ${esc(pv.title)} in copilot.json and add your API keys. Until then, place these in the ${esc(pv.title)} app.</p>` : ""}
     <div class="row"><button class="btn light" value="cancel" data-act="cancel">Cancel</button>
-    ${pv.problem ? "" : real ? `<button class="btn danger" data-act="send">Send real orders</button>`
-                              : `<button class="btn" data-act="record">I placed these, record it</button>`}</div>`;
+    ${pv.problem ? "" : real ? (blocked ? "" : `<button class="btn danger" data-act="send">Send real orders</button>`)
+                              : `<button class="btn${blocked ? " light" : ""}" data-act="record">${blocked ? "I placed it anyway, record it" : "I placed these, record it"}</button>`}</div>`;
   box.showModal();
   box.querySelectorAll("[data-act]").forEach(b => b.onclick = async ev => {
     ev.preventDefault();
     if (b.dataset.act === "cancel") return box.close();
     b.disabled = true;
     try {
-      const r = await post("/api/place", {...body, confirm: b.dataset.act === "send", record: true});
+      const r = await post("/api/place", {...body, confirm: b.dataset.act === "send", record: true, fingerprint: pv.fingerprint});
       if (r.placed && r.placed.sent && !r.placed.ok) {
         box.innerHTML = `<h3>Not everything went through</h3><ol>${r.placed.results.map(x => `<li>${esc(x.what)}: ${x.ok ? "done" : "<b>failed</b> " + esc(x.error)}</li>`).join("")}</ol>
           <p class="lede">Nothing was recorded. Open ${esc(pv.title)} and check the position and its stop-loss now.</p><div class="row"><button class="btn" onclick="this.closest('dialog').close()">OK</button></div>`;
@@ -342,7 +369,8 @@ function openSlip(t) {
       <p class="meta">${t.qty} at ${num(t.entry)} since ${esc(new Date(t.opened).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))} · stop ${num(t.stop)}${t.target ? " · target " + num(t.target) : ""} · now ${num(t.price)}</p></div>
     <div class="stampcol">${stamp(act, true)}</div>
     <div class="reasons">${(t.advice || []).map(a => `<p>${esc(a)}</p>`).join("")}
-      ${lwBox(S.rows.find(r => r.market === t.market && r.tf === t.tf), {stop: t.new_stop ?? t.stop, target: t.target, entry: t.entry}, true)}</div>
+      ${lwBox(S.rows.find(r => r.market === t.market && r.tf === t.tf), {stop: t.new_stop ?? t.stop, target: t.target, entry: t.entry}, true)}
+      ${newsList(t.news, "In the news")}</div>
     <form class="actions" data-id="${esc(t.id)}">
       ${act === "TIGHTEN" ? `<button class="btn" type="button" data-do="stop" data-stop="${t.new_stop}">${liveIds(t) ? "Move my stop at " + esc(S.brokers[t.broker].title) + " to " : "I moved my stop to "}${num(t.new_stop)}</button>` : ""}
       <label class="f">Closed at<input name="price" type="number" step="any" value="${t.price ?? t.entry}"></label>

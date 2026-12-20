@@ -30,7 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .brokers import ids_from
 from .copilot import CopilotConfig
-from .desk import Desk
+from .desk import IST, Desk
+from .headlines import NewsWatch, query_for
 from .notify import Notifier
 
 log = logging.getLogger("mini.copilot_app")
@@ -77,6 +78,12 @@ def lan_ip() -> str | None:
         return None
 
 
+def _ms(iso: str) -> int:
+    from datetime import datetime
+    d = datetime.fromisoformat(iso)
+    return int((d if d.tzinfo else d.replace(tzinfo=IST)).timestamp() * 1000)
+
+
 class Phone:
     """Pairing for phones on your Wi-Fi: one secret, given to a phone once (by QR code) and kept as a cookie."""
 
@@ -104,8 +111,9 @@ class Phone:
 
 class App:
     def __init__(self, desk: Desk, refresh_minutes: float = 5.0, notifier: Notifier | None = None,
-                 phone: Phone | None = None):
+                 phone: Phone | None = None, news: NewsWatch | None = None):
         self.desk, self.every = desk, refresh_minutes * 60
+        self.news = news or NewsWatch(desk.folder)
         self.phone = phone or Phone(desk.folder)
         self.notify = notifier or Notifier()
         self.alerts_path = os.path.join(desk.folder, "copilot_alerts.json")
@@ -125,6 +133,31 @@ class App:
             self.error = f"Couldn't update prices: {e}"
         finally:
             self.loading = False
+        try:
+            self.update_news()
+        except Exception:                            # news is a nice-to-have: never let it stop the Copilot
+            log.exception("news update failed")
+
+    def news_markets(self) -> dict:
+        """Markets worth watching the news for: your open trades and today's granted trades."""
+        with self.lock:
+            b = self.desk.board()
+        names = [t["market"] for t in b["open"]] + [r["market"] for r in b["rows"] if r["permission"] == "TRADE"]
+        return {n: query_for(n, self.desk.specs.get(n, {})) for n in dict.fromkeys(names)}
+
+    def update_news(self) -> None:
+        if self.desk.updated is None:
+            return
+        fresh = self.news.update(self.news_markets(), self.desk.clock())       # network: outside the lock
+        with self.lock:
+            open_trades = [t for t in self.desk.journal() if t["status"] == "open"]
+        for t in open_trades:
+            since = _ms(t["opened"])
+            new = [it for it in fresh.get(t["market"], []) if it["time"] >= since][:3]
+            if new:
+                self.notify.send(f"NEWS · {t['market']} (your open trade)\n"
+                                 + "\n".join(f"• {it['title']} ({it['source']})" for it in new)
+                                 + "\nFor awareness: your stop and plan still decide.")
 
     def loop(self) -> None:
         while True:
@@ -159,6 +192,12 @@ class App:
             return {"ready": False, "loading": self.loading, "error": self.error}
         with self.lock:
             b = self.desk.board()
+        for t in b["open"]:
+            since = _ms(t["opened"])
+            t["news"] = [{**it, "new": it["time"] >= since} for it in self.news.latest(t["market"])]
+        for r in b["rows"]:
+            if r["permission"] == "TRADE":
+                r["news"] = self.news.latest(r["market"], 3)
         b.update(ready=True, loading=self.loading, error=self.error, coach=self.desk.coach(),
                  journal=self.desk.journal()[-200:],
                  markets=sorted({(m, tf) for m, tf in self.desk.feats}),
@@ -173,7 +212,9 @@ class App:
                 return {"trade": self.desk.open_trade(d)}
             if route == "/api/preview":
                 t = self.desk.order_ticket(d)
-                pv = self.desk.broker_for(d["market"]).preview(t)
+                b = self.desk.broker_for(d["market"])
+                pv = b.preview(t)
+                pv.update(checks=self.desk.order_checks(t), fingerprint=self.desk.fingerprint(t, b.key))
                 if remote and pv["live"]:
                     pv.update(live=False, computer_only=True)
                 return pv
@@ -217,6 +258,13 @@ class App:
         send = b.live and not remote
         if send and d.get("confirm") is not True:
             raise ValueError("confirmation missing: real orders need your confirmation on screen")
+        if send:
+            if d.get("fingerprint") != self.desk.fingerprint(t, b.key):
+                raise ValueError("This order isn't the one you reviewed (or it was reviewed on another day). "
+                                 "Open it again and check it before sending.")
+            checks = self.desk.order_checks(t)
+            if checks:
+                raise ValueError("Not sent. Your rules say no: " + " ".join(checks))
         if not send and not d.get("record"):
             return b.preview(t)
         if not send:

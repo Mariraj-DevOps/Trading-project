@@ -55,6 +55,8 @@ class TrendSettings:
     allow_short: bool = True
     stop_on_close: bool = False               # True: a stop counts only if the DAILY CLOSE is beyond it (ignores bad ticks)
     fill_at: str = "open"                     # orders fill at the next day's "open" or its "close"
+    trim_above: float | None = None           # a winner worth more than this share of the account is trimmed back to it
+    trim_band: float = 0.05                   # ...but only once it is this far past the line (no tiny trades)
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "TrendSettings":
@@ -157,6 +159,8 @@ def size(equity: float, price: float, atr: float, s: TrendSettings, in_use: floa
     if not (risk > 0 and price > 0):
         return 0.0
     q = min(equity * s.risk_pct / 100 / risk, equity * s.max_notional / price)
+    if s.trim_above:                                   # a new position starts no bigger than the trim line
+        q = min(q, equity * s.trim_above / price)
     if s.max_total_notional is not None:
         q = min(q, max(0.0, s.max_total_notional * equity - in_use) / price)
     if lot:
@@ -178,6 +182,7 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
     cash, positions, trades, curve = start_equity, {}, [], []
     pending: list = []                      # (name, side) to open at the next open
     pending_exit: dict = {}                 # name -> reason, to close at the next fill
+    pending_trim: dict = {}                 # name -> units to sell (or buy back) at the next fill
     last_close = {}
 
     def equity() -> float:
@@ -189,6 +194,11 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
             if n in positions and n in today:
                 cash += _close(positions.pop(n), n, float(today[n][col]), d, why, markets, trades)
                 pending_exit.pop(n)
+        for n, cut in list(pending_trim.items()):
+            if n in today:
+                pending_trim.pop(n)
+                if n in positions:
+                    cash += _trim(positions[n], n, cut, float(today[n][col]), markets)
         for n, side in list(pending):
             if n not in today:
                 continue
@@ -240,6 +250,13 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
                 p["stop"] = trail(p, today[n], s)
                 if should_exit(p, today[n]):
                     pending_exit[n] = "trend_faded"
+        if s.trim_above:
+            eq = equity()
+            for n, p in positions.items():
+                if n in today and n not in pending_exit:
+                    cut = trim_units(p["qty"], float(today[n]["close"]), eq, s)
+                    if cut:
+                        pending_trim[n] = cut
         live = {n: r for n, r in today.items() if d >= warm[n]}
         held = {n: p["side"] for n, p in positions.items()}
         for n, side, _ in plan(live, {**held, **{m: 0 for m, _ in pending}}, markets, s):
@@ -248,13 +265,35 @@ def backtest(data: dict, markets: dict, s: TrendSettings, start_equity: float = 
     return _report(curve, trades, start_equity, data, sig, dates)
 
 
+def trim_units(qty: float, price: float, equity: float, s: TrendSettings, lot: float | None = None) -> float:
+    """Units to take off a position that grew past trim_above + trim_band of the account, back to trim_above."""
+    if not s.trim_above or equity <= 0 or qty * price <= (s.trim_above + s.trim_band) * equity:
+        return 0.0
+    cut = qty - s.trim_above * equity / price
+    if lot:
+        cut = int(cut / lot + 1e-9) * lot
+    return max(0.0, min(cut, qty))
+
+
+def _trim(p: dict, n: str, cut: float, px: float, markets: dict) -> float:
+    """Sell part of a position; its result counts in the trade's R when the rest closes."""
+    fee = cut * px * markets[n].cost_pct / 100
+    gain = p["side"] * cut * (px - p["entry"])
+    p.setdefault("qty0", p["qty"])
+    p["realized"] = p.get("realized", 0.0) + gain
+    p["costs"] += fee
+    p["qty"] -= cut
+    return gain - fee
+
+
 def _close(p: dict, n: str, px: float, d, why: str, markets: dict, trades: list) -> float:
     fee = p["qty"] * px * markets[n].cost_pct / 100
     pnl = p["side"] * p["qty"] * (px - p["entry"])
     costs = p["costs"] + fee
+    total = pnl + p.get("realized", 0.0)
     trades.append({"market": n, "side": p["side"], "opened": str(p["opened"].date()), "closed": str(d.date()),
-                   "entry": p["entry"], "exit": px, "R": (pnl - costs) / (p["qty"] * p["risk"]), "reason": why,
-                   "days": (d - p["opened"]).days})
+                   "entry": p["entry"], "exit": px, "R": (total - costs) / (p.get("qty0", p["qty"]) * p["risk"]),
+                   "reason": why, "days": (d - p["opened"]).days, "trimmed": "qty0" in p})
     return pnl - fee
 
 
