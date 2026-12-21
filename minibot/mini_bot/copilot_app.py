@@ -7,7 +7,8 @@ In practice mode it never sends orders: it shows them, and records the trade whe
 set to "live" in the config sends orders only after you confirm on screen. Your journal is copilot_journal.json in
 the folder. Listens on this computer only, unless "phone": true in the config (or --phone): then phones on your
 Wi-Fi that you paired by scanning the code on the computer can open it too. Real orders are sent only from the
-computer.
+computer. With "auto": {"enabled": true} it takes granted trades by itself (see autopilot.py): on paper unless the
+config says "mode": "live", the broker is live, and the app is started with --auto-live.
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .brokers import ids_from
 from .copilot import CopilotConfig
+from .autopilot import AutoPilot
 from .desk import IST, Desk
 from .headlines import NewsWatch, query_for
 from .notify import Notifier
@@ -111,7 +113,7 @@ class Phone:
 
 class App:
     def __init__(self, desk: Desk, refresh_minutes: float = 5.0, notifier: Notifier | None = None,
-                 phone: Phone | None = None, news: NewsWatch | None = None):
+                 phone: Phone | None = None, news: NewsWatch | None = None, auto_live: bool = False):
         self.desk, self.every = desk, refresh_minutes * 60
         self.news = news or NewsWatch(desk.folder)
         self.phone = phone or Phone(desk.folder)
@@ -121,6 +123,7 @@ class App:
         self.lock = threading.Lock()
         self.error: str | None = None
         self.loading = False
+        self.auto = AutoPilot(self, desk.cfg.auto, allow_live=auto_live)
 
     def refresh(self) -> None:
         self.loading = True
@@ -133,6 +136,12 @@ class App:
             self.error = f"Couldn't update prices: {e}"
         finally:
             self.loading = False
+        if self.error is None:
+            try:
+                self.auto.run()                      # only on fresh prices
+            except Exception as e:
+                log.exception("automatic mode failed")
+                self.notify.send(f"AUTO · something went wrong: {e}. Check your open trades.")
         try:
             self.update_news()
         except Exception:                            # news is a nice-to-have: never let it stop the Copilot
@@ -203,7 +212,7 @@ class App:
                  markets=sorted({(m, tf) for m, tf in self.desk.feats}),
                  brokers={k: {"title": v.title, "live": v.live and not remote, "sends": v.sends_orders,
                               "computer_only": v.live and remote} for k, v in self.desk.brokers.items()},
-                 viewer="phone" if remote else "computer", phone_on=self.phone.enabled)
+                 viewer="phone" if remote else "computer", phone_on=self.phone.enabled, auto=self.auto.summary())
         return b
 
     def action(self, route: str, d: dict, remote: bool = False) -> dict:
@@ -240,6 +249,11 @@ class App:
                 if sent.get("stop_id"):
                     self.desk.update_ids(d["id"], {"stop_id": sent["stop_id"]})
                 return {"trade": tr, "broker": sent}
+            if route == "/api/auto":
+                if not d.get("paused") and remote:
+                    raise ValueError("Automatic mode can be paused from the phone, but only resumed on the computer.")
+                self.auto.set_paused(bool(d.get("paused")))
+                return self.auto.summary()
             if route == "/api/check":
                 return self.desk.check_idea(d["market"], d["tf"], int(d["side"]))
         raise KeyError(route)
@@ -271,14 +285,16 @@ class App:
             pv = b.preview(t)
             if pv["problem"]:
                 raise ValueError(pv["problem"])
-            rec = {**d, "broker": b.key, "broker_ids": {}, "broker_symbol": t.get("broker_symbol")}
+            rec = {**d, "broker": b.key, "broker_ids": {}, "broker_symbol": t.get("broker_symbol"),
+                   "broker_token": t.get("broker_token")}
             return {"placed": {**pv, "sent": False}, "trade": self.desk.open_trade(rec)}
         res = b.place(t)
         if res.get("sent") and not res.get("ok"):
             return {"placed": res, "trade": None}           # nothing recorded: check the broker and fix by hand
         ids = ids_from(b, res)
         entry = ids.pop("fill", None) or t["entry"]
-        rec = {**d, "entry": entry, "broker": b.key, "broker_ids": ids, "broker_symbol": t.get("broker_symbol")}
+        rec = {**d, "entry": entry, "broker": b.key, "broker_ids": ids, "broker_symbol": t.get("broker_symbol"),
+                   "broker_token": t.get("broker_token")}
         if ids and entry != t["entry"]:                     # keep the planned risk distance from the real fill
             rec["stop"] = entry - t["side"] * abs(t["entry"] - t["stop"])
         return {"placed": res, "trade": self.desk.open_trade(rec)}
@@ -451,6 +467,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--open", action="store_true", help="open it in a browser tab")
     ap.add_argument("--app", action="store_true", help="open it as its own app window (Edge or Chrome)")
     ap.add_argument("--phone", action="store_true", help='let paired phones on your Wi-Fi open it (same as "phone": true)')
+    ap.add_argument("--auto-live", action="store_true",
+                    help='let automatic mode send real orders (also needs "auto": {"mode": "live"} and a live broker)')
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     url = f"http://localhost:{a.port}"
@@ -459,7 +477,11 @@ def main(argv: list[str] | None = None) -> None:
         return open_window(url, a.app)
     cfg = CopilotConfig.load(a.config)
     phone_on = a.phone or cfg.phone
-    app = App(Desk(cfg, a.folder), a.refresh, phone=Phone(a.folder, phone_on, a.port))
+    app = App(Desk(cfg, a.folder), a.refresh, phone=Phone(a.folder, phone_on, a.port), auto_live=a.auto_live)
+    au = app.auto.summary()
+    if au["enabled"]:
+        print(f"Automatic mode is ON ({au['mode']}). Pause it with the button, or create a file named STOP_AUTO in "
+              f"{os.path.abspath(a.folder)}." + (" " + au["note"] if au["note"] else ""))
     threading.Thread(target=app.loop, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0" if phone_on and a.host == "127.0.0.1" else a.host, a.port), make_handler(app))
     if phone_on:

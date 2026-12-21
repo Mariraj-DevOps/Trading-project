@@ -482,6 +482,52 @@ coin's name). The last 3 days of headlines appear under the chart. A new headlin
 Telegram, once. Headlines are for awareness only: they weren't part of the tested edge, and they never change a
 permission. Don't let one headline override your stop.
 
+### Automatic mode
+
+You asked for a Copilot that trades by itself. It can, by the same tested rules, and it starts on paper.
+
+```json
+"auto": {"enabled": true, "mode": "practice", "max_trades_day": 2, "markets": [], "timeframes": ["1d", "4h"]}
+```
+
+**Practice (start here).** Every granted trade is taken on paper at the real price, recorded in your journal with
+an *auto · practice* tag, and managed exactly as the plan says: the stop and target are checked against every new
+candle's high and low (the stop first, as the backtest did), the stop is moved up when the plan says tighten, and
+the trade is closed when the plan says exit. The coach then shows how automatic trading did, with no money used.
+Run it for at least a month before thinking about live.
+
+**Live.** It sends real orders only when all three are true: `"mode": "live"` here, `"live": true` for that market's
+broker, and the app was started with `--auto-live`:
+
+```
+python -m mini_bot.copilot_app --app --auto-live
+```
+
+Then, for each granted trade, it:
+
+- checks the exact order against your rules (position cap, one per market, blocked list, risk, today's guardrails);
+- enters only when the backtest did: in the candle right after the signal (NSE: Mon–Fri 9:20–15:15 only), and
+  at most one market per family (India, crypto, global) in one go;
+- places the entry and the stop-loss at the broker, so the stop works even if your PC is off;
+- moves the stop at the broker when the plan says tighten, and closes when the plan says exit;
+- before closing, asks the broker whether you still hold it. If the stop already filled, it only records that. If
+  the broker's answer is unclear, it sells nothing and messages you. It never sells what you don't hold.
+
+Markets whose broker is `manual` (INDmoney, Zerodha, MT5…) are never traded automatically; you still get the
+Telegram alert. Trades you placed yourself are never touched.
+
+**Stopping it.** Press **Pause** (a paired phone can pause; resuming is only on the computer), or create a file named
+`STOP_AUTO` in the Copilot's folder. Open trades keep their stops at the broker. Any failed live order pauses
+automatic mode and messages you on Telegram. Every action it takes is messaged and listed in the *Automatic mode*
+strip.
+
+**What it needs from you.** The computer must be on and the app running while markets are open (set Windows to never
+sleep, or use a small always-on PC or server). Angel One API orders must come from your registered static IP (SEBI
+rule). Don't hold the same ETF in the same Angel One account outside the Copilot: the broker reports the stop, not
+which shares are whose. And remember what the tests showed: the edge is small (about +0.1R a trade), so automatic
+mode makes the plan consistent, not the profits bigger. These connectors were tested with fake broker replies, not a
+real account: make the first live month the smallest size possible.
+
 ### On TradingView (optional)
 
 You don't need it any more; the app does the same and more. If you like TradingView's charts anyway:

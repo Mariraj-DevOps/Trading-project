@@ -100,6 +100,11 @@ class Broker:
     def move_stop(self, trade: dict, new_stop: float) -> dict:
         return {"sent": False, "what": f"Move the stop-loss of {trade['market']} to {new_stop:g} in {self.title}."}
 
+    def still_open(self, trade: dict) -> bool | None:
+        """Is this trade's position still open at the broker? True / False (its stop filled) / None (can't tell).
+        Automatic mode only sells when this says True, so it never sells something you no longer hold."""
+        return None
+
     def close(self, trade: dict) -> dict:
         word = "Sell" if trade["side"] == 1 else "Buy back"
         return {"sent": False, "what": f"{word} {trade['qty']:g} {trade['market']} at market in {self.title}, "
@@ -191,6 +196,18 @@ class AngelOne(Broker):
                                      "triggerprice": round(new_stop, 2), "timeperiod": 365})
         return {"sent": True, "what": f"GTT stop-loss moved to {new_stop:g} at Angel One."}
 
+    def still_open(self, trade):
+        gid = (trade.get("broker_ids") or {}).get("gtt_id")
+        if not (self.live and gid):
+            return None
+        r = self.client().gttDetails(gid)
+        status = str(((r or {}).get("data") or {}).get("status", "")).upper()
+        if status in ("NEW", "ACTIVE"):
+            return True                                   # the GTT stop is still waiting: you hold the shares
+        if status in ("TRIGGERED", "SENTTOEXCHANGE", "EXECUTED"):
+            return False                                  # the stop fired
+        return None                                       # cancelled or unknown: ask the person
+
     def close(self, trade):
         if not self.live:
             return super().close(trade)
@@ -200,6 +217,9 @@ class AngelOne(Broker):
         r = c.placeOrderFullResponse({"variety": "NORMAL", "tradingsymbol": sym, "symboltoken": tok, "transactiontype": "SELL",
                                       "exchange": "NSE", "ordertype": "MARKET", "producttype": "DELIVERY",
                                       "duration": "DAY", "quantity": str(int(trade["qty"]))})
+        if not r or not r.get("status"):
+            raise RuntimeError(f"Angel One refused the sell: {r.get('message') if isinstance(r, dict) else r}. "
+                               "The GTT stop is still in place.")
         gid = (trade.get("broker_ids") or {}).get("gtt_id")
         if gid:
             try:
@@ -281,6 +301,14 @@ class Delta(Broker):
                                            "stop_price": f"{new_stop:g}", "size": ids["size"]})
         return {"sent": True, "what": f"Stop moved to {new_stop:g} at Delta."}
 
+    def still_open(self, trade):
+        ids = trade.get("broker_ids") or {}
+        if not (self.live and ids.get("product_id")):
+            return None
+        r = self.request("GET", "/v2/positions", query={"product_id": ids["product_id"]})
+        size = abs(float((r or {}).get("size") or 0))
+        return size >= float(ids.get("size") or 1)
+
     def close(self, trade):
         ids = trade.get("broker_ids") or {}
         if not (self.live and ids.get("product_id")):
@@ -345,6 +373,13 @@ class Binance(Broker):
         step = self.orders({**trade, "stop": new_stop})[1]
         res = self._send(step, trade, [])
         return {"sent": True, "what": f"Stop moved to {new_stop:g} at Binance.", "stop_id": res["order_id"]}
+
+    def still_open(self, trade):
+        sid = (trade.get("broker_ids") or {}).get("stop_id")
+        if not (self.live and sid):
+            return None
+        status = (self.ex().fetch_order(sid, self.symbol(trade)) or {}).get("status")
+        return {"open": True, "closed": False}.get(status)    # closed = the stop sold; canceled = ask the person
 
     def close(self, trade):
         ids = trade.get("broker_ids") or {}

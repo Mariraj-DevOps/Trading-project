@@ -27,4 +27,6 @@ dist/
 *.spec
 copilot_phone.json
 copilot_news.json
+copilot_auto.json
+STOP_AUTO
 *.pkl

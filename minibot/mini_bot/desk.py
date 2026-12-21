@@ -388,7 +388,9 @@ class Desk:
              "fx": self.rate(d["market"]) if d["market"] in self.specs else 1.0,
              "broker": d.get("broker") or (self.broker_for(d["market"]).key if d["market"] in self.specs else "manual"),
              "broker_ids": d.get("broker_ids") or {}, "broker_symbol": d.get("broker_symbol"),
-             "note": d.get("note", ""), "status": "open"}
+             "broker_token": d.get("broker_token"), "note": d.get("note", ""), "status": "open"}
+        if d.get("auto"):
+            t["auto"] = d["auto"]                       # "practice" or "live": automatic mode manages this trade
         j = self.journal()
         j.append(t)
         self._save_journal(j)
@@ -512,6 +514,23 @@ class Desk:
                                  "R": round(t["R"], 2), "setup": st.name})
         past.sort(key=lambda p: p["time"])
         return {"market": name, "tf": tf, "candles": bars, "ema": ema, "past": past}
+
+    def update_trade(self, tid: str, **fields) -> None:
+        j = self.journal()
+        for t in j:
+            if t["id"] == tid:
+                t.update(fields)
+        self._save_journal(j)
+
+    def last_price(self, name: str) -> tuple[float, int] | None:
+        """The newest finished close for a market across its timeframes: (price, candle time)."""
+        best = None
+        for (m, tf), x in self.feats.items():
+            if m == name and len(x):
+                ts = int(x["ts"].iat[-1]) + TF_MS[tf]
+                if best is None or ts > best[1]:
+                    best = (float(x["close"].iat[-1]), ts)
+        return best
 
     def update_ids(self, tid: str, ids: dict) -> None:
         j = self.journal()

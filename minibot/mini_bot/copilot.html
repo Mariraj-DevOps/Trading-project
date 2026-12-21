@@ -61,6 +61,24 @@
   .lede { color: var(--muted); margin: 0 0 16px; max-width: 72ch; }
   .quiet { font: italic 18px/1.45 var(--serif); color: var(--muted); margin: 0; }
   .banner { background: #FCEDEA; color: var(--loss); border: 1px solid #F0C4BC; padding: 10px 14px; border-radius: 3px; margin-bottom: 18px; }
+  /* automatic mode: a day-book strip, sewn to the page with the gold thread */
+  .daybook { background: var(--sheet); border: 1px solid var(--rule); border-top: 3px double var(--thread); border-radius: 3px;
+    padding: 14px 18px 10px; margin-bottom: 26px; display: grid; grid-template-columns: auto 1fr auto; gap: 4px 20px; align-items: center; }
+  .daybook h2 { font-size: 19px; margin: 0; }
+  .daybook .what { color: var(--muted); margin: 0; font-size: 14px; max-width: 70ch; }
+  .daybook .stamp { transform: rotate(-3deg); }
+  .stamp.AUTO { color: var(--gain); } .stamp.LIVEAUTO { color: var(--loss); }
+  .daybook { grid-template-areas: "stamp text btn" "log log log"; }
+  .daybook > .stamp { grid-area: stamp; white-space: nowrap; } .daybook > .txt { grid-area: text; } .daybook > .act { grid-area: btn; }
+  .daybook ol { grid-area: log; list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--rule); }
+  .daybook li { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 6px 0; border-bottom: 1px solid #EEF0F2; font: 15px/1.4 var(--serif); }
+  .daybook li:last-child { border-bottom: 0; }
+  .daybook li time { color: var(--muted); font: 12px/1.75 var(--sans); white-space: nowrap; border-right: 1px solid #E7C9C3; padding-right: 10px; text-align: right; }
+  .daybook .btn.pause { background: var(--sheet); color: var(--loss); border: 1px solid var(--loss); }
+  .autotag { display: inline-block; font: 600 11px/1 var(--sans); letter-spacing: .4px; text-transform: uppercase; color: var(--thread);
+    border: 1px solid var(--thread); border-radius: 2px; padding: 3px 5px; vertical-align: 3px; margin-left: 6px; }
+  @media (max-width: 640px) { .daybook { grid-template-columns: 1fr auto; grid-template-areas: "stamp btn" "text text" "log log"; }
+    .daybook li { grid-template-columns: 1fr; gap: 0; } .daybook li time { border: 0; text-align: left; padding: 0; } }
   .note { background: #FBF6E8; border: 1px solid #E9DDB8; padding: 10px 14px; border-radius: 3px; margin-bottom: 18px; color: #5B4A17; }
 
   /* slips */
@@ -365,7 +383,7 @@ async function orderFlow(p, f) {
 function openSlip(t) {
   const act = t.action;
   return `<article class="slip ${act.split(" ")[0]}">
-    <div><h3>${t.side === 1 ? "Long" : "Short"} ${esc(t.market)} <span class="${cls(t.pnl)}" style="font-size:17px">${money(t.pnl, true)} (${R(t.R)})</span></h3>
+    <div><h3>${t.side === 1 ? "Long" : "Short"} ${esc(t.market)}${t.auto ? `<span class="autotag" title="Automatic mode manages this trade">auto · ${t.auto === "live" ? "real" : "practice"}</span>` : ""} <span class="${cls(t.pnl)}" style="font-size:17px">${money(t.pnl, true)} (${R(t.R)})</span></h3>
       <p class="meta">${t.qty} at ${num(t.entry)} since ${esc(new Date(t.opened).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))} · stop ${num(t.stop)}${t.target ? " · target " + num(t.target) : ""} · now ${num(t.price)}</p></div>
     <div class="stampcol">${stamp(act, true)}</div>
     <div class="reasons">${(t.advice || []).map(a => `<p>${esc(a)}</p>`).join("")}
@@ -404,9 +422,11 @@ function render() {
   let h = "";
   if (!g.allowed) h += `<div class="note"><b>Your guardrails stopped new trades for today.</b> ${g.reasons.map(esc).join(" ")}</div>`;
 
+  h += dayBook(S.auto);
+
   h += `<section><h2>Permission granted now</h2>`;
   if (granted.length) {
-    h += `<p class="lede">Setups that made money on years of past data, after costs, and are active now. The best ${top.length === 1 ? "one is" : top.length + " are"} first: one per market family, so your trades don't all ride the same move. Place it in your broker, then record it here.</p>`;
+    h += `<p class="lede">Setups that made money on years of past data, after costs, and are active now. The best ${top.length === 1 ? "one is" : top.length + " are"} first: one per market family, so your trades don't all ride the same move. ${S.auto && S.auto.enabled && !S.auto.paused ? "Automatic mode takes these itself, within its daily limit; you don't need to place them." : "Place it in your broker, then record it here."}</p>`;
     h += `<div class="slips">${top.map(r => planSlip(r, r.plan, r.permission, r.why)).join("")}</div>`;
     if (more.length) h += `<details style="margin-top:14px"><summary>${more.length} more granted, in markets that move with the ones above</summary><div class="slips" style="margin-top:12px">${more.map(r => planSlip(r, r.plan, r.permission, r.why)).join("")}</div></details>`;
   } else {
@@ -461,6 +481,26 @@ function render() {
   drawCharts();
 }
 
+function dayBook(a) {
+  if (!a || !a.enabled) return "";
+  const live = a.mode === "live";
+  const st = a.paused ? ["PAUSED", "Paused"] : live ? ["LIVEAUTO", "Auto · real"] : ["AUTO", "Auto · practice"];
+  const what = a.paused
+    ? (a.stop_file ? "Stopped by the STOP_AUTO file in your folder. Delete it to let automatic mode work again." : "No new trades. Open trades keep their stops" + (live ? " at your broker." : "."))
+    : live ? `Placing granted trades with real orders, at most ${a.max_trades_day} a day, inside your guardrails. Every action is messaged to you.`
+           : `Taking granted trades on paper at real prices, at most ${a.max_trades_day} a day, so you can see how the plan does before any money is used.`;
+  const t = ms => new Date(ms).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}).replace(",", "");
+  const btn = a.paused ? (a.stop_file ? "" : (S.viewer === "phone" ? `<span class="what">Resume on the computer</span>` : `<button class="btn" data-auto="resume">Resume</button>`))
+                       : `<button class="btn pause" data-auto="pause">Pause</button>`;
+  return `<section class="daybook" aria-label="Automatic mode">
+    <span class="stamp ${st[0]}">${st[1]}</span>
+    <div class="txt"><h2>Automatic mode</h2><p class="what">${esc(what)}${a.note ? " " + esc(a.note) : ""}</p></div>
+    <div class="act">${btn}</div>
+    <ol>${a.log.length ? a.log.slice(0, 6).map(e => `<li><time>${esc(t(e.time))}</time><span>${esc(e.text)}</span></li>`).join("")
+                       : `<li><time>—</time><span>Nothing yet. It acts only on a granted trade, in the candle right after the signal.</span></li>`}</ol>
+  </section>`;
+}
+
 function fillTfs() {
   const f = $("checkForm"); if (!f) return;
   const m = f.market.value, tfs = S.markets.filter(x => x[0] === m).map(x => x[1]);
@@ -468,6 +508,9 @@ function fillTfs() {
 }
 
 function wire() {
+  document.querySelectorAll("[data-auto]").forEach(b => b.onclick = async () => {
+    try { await post("/api/auto", {paused: b.dataset.auto === "pause"}); await load(); } catch (err) { alert(err.message); }
+  });
   document.querySelectorAll(".chip").forEach(b => b.onclick = () => { tfFilter = b.dataset.tf; render(); });
   document.querySelectorAll(".brow").forEach(b => b.onclick = () => { openRow = openRow === b.dataset.row ? null : b.dataset.row; render(); });
   document.querySelectorAll("form[data-plan]").forEach(f => {

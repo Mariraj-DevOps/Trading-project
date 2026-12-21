@@ -260,6 +260,7 @@ class CopilotConfig:
     history_days: dict = field(default_factory=lambda: {"15m": 900, "1h": 1800, "4h": 2600, "1d": 7300})
     journal: str = "copilot_journal.json"
     brokers: dict = field(default_factory=dict)       # {"angel": {"live": false}, "delta": {...}, "manual": {"name": ...}}
+    auto: dict = field(default_factory=dict)          # automatic mode, see autopilot.py
     phone: bool = False                               # let paired phones on your Wi-Fi open the Copilot
 
     @classmethod
